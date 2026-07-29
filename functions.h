@@ -14,7 +14,7 @@ double Rstar(function<double(double)> Gamma, vector<vector<double> > &Ft, vector
 
 vector<double> findtrange(function<double(double)> Gamma, double Nbarmin, double Fmin);
 
-vector<vector<double> > Fk2(vector<vector<double> >& Nk, vector<vector<vector<double> > >& pd, const double k, int J, vector<vector<double> >& taut);
+vector<vector<double> > Fk(vector<vector<double> >& Nk, vector<vector<vector<double> > >& pd, const double k, int J, vector<vector<double> >& taut);
 
 vector<vector<vector<double> > > gamma_w_fun(vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, const double rhoV0);
 

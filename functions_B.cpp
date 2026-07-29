@@ -463,7 +463,7 @@ vector<double> findtrange(function<double(double)> Gamma, double Nbarmin, double
 }
 
 // the false vacuum fraction neglecting the first J bubbles - 2d integral - modified precision of integration over pd
-vector<vector<double>> Fk2(vector<vector<double>>& Nk, vector<vector<vector<double>>>& pd, const double k, int J, vector<vector<double>>& taut)
+vector<vector<double>> Fk(vector<vector<double>>& Nk, vector<vector<vector<double>>>& pd, const double k, int J, vector<vector<double>>& taut)
 {
     const int dd_prec = 1; // determines how precisely pd is probed, make sure it's a divisor of jdmax (defined in main)
     const double dt = taut[1][0] - taut[0][0];
@@ -473,13 +473,17 @@ vector<vector<double>> Fk2(vector<vector<double>>& Nk, vector<vector<vector<doub
     vector<double> tmp(2);
     vector<vector<double> > F;
     bool jc_reached = 0;
+    bool Fk_saturated = 0; // once exp(-Nt) underflows, F stays 0: skip the expensive double sum
     for (int jt = 0; jt < taut.size(); jt++) {
         tau = taut[jt][1];
         t = taut[jt][0];
 
         // integrate the region where Nbark > J
         Nt = 0.0;
-        if (jc_reached == 0) {
+        if (Fk_saturated) {
+            Nt = 1000.0; // F = exp(-Nt) = 0 to double precision, and Nt is monotonic
+        }
+        else if (jc_reached == 0) {
             if (Nk[jt][1] >= J) {
                 jc_reached = 1;
                 t_jc = jt;
@@ -487,11 +491,14 @@ vector<vector<double>> Fk2(vector<vector<double>>& Nk, vector<vector<vector<doub
         }
         else {
             for (int j = t_jc; j < jt; j++) {
+                if (pd[j].empty()) { continue; } // occurs when the nucleation effectively no longer happens
+                if (Nt > 47.) { break; } // F = exp(-Nt) is already zero to double precision
                 tauj = taut[j][1];
                 for (int jd = 0; jd < pd[0].size(); jd += dd_prec) {
                     Nt += dt * dd * Nk[j][2] * pd[j][jd][2] * Vfrac(radius(tau, tauj), pd[j][jd][0], k);
                 }
             }
+            if (Nt > 46.0 || (jt < (int)pd.size() && pd[jt].empty())) { Fk_saturated = 1; } // saturate at threshold or when nucleation rows end
         }
 
         tmp[0] = t;
@@ -914,6 +921,10 @@ vector<vector<vector<double> > > ddist(function<double(double)> Gamma, const dou
     vector<vector<double> > tmp(jdmax, vector<double>(3));
     vector<vector<vector<double> > > Cd(taut.size(), vector<vector<double> >(jdmax, vector<double>(3)));
     for (int jt = 0; jt < taut.size(); jt++) {
+
+        if (jt > 0 && Ft[jt][1] < 1e-12) { // nucleation impossible: row stays empty - proper care necessary
+            continue;
+        }
 
         ptot = 0.0;
         for (int jd = 0; jd < jdmax; jd++) {

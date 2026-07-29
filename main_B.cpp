@@ -146,7 +146,7 @@ int main (int argc, char *argv[]) {
 
         cout << "Compute FkW2\n";
         // evolution from j>J bubbles FkW[jk][jt][t,F]
-        FkW[jk] = Fk2(Nk[jk], pdk, k, J + 1, taut);
+        FkW[jk] = Fk(Nk[jk], pdk, k, J + 1, taut);
 
         cout << "boundary_term\n";
         // Laplq_term[jk][jt][t, Lapl q(t,k)]
@@ -185,7 +185,7 @@ int main (int argc, char *argv[]) {
                 filename_c = "results_combined_B_delta_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
                 outfile_c.open(filename_c.c_str());
                 for (int jt = 0; jt < at.size(); jt++) {
-                    outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << v[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
+                    outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << q_free[jt][1] << "   " << q[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
                 }
 
                 outfile_c.close();
@@ -197,7 +197,7 @@ int main (int argc, char *argv[]) {
                 filename_c = "results_combined_B_rand_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
                 outfile_c.open(filename_c.c_str());
                 for (int jt = 0; jt < at.size(); jt++) {
-                    outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << v[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
+                    outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << q_free[jt][1] << "   " << q[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
                 }
 
                 outfile_c.close();

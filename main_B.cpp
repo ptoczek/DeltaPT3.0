@@ -146,7 +146,7 @@ int main (int argc, char *argv[]) {
 
         cout << "Compute FkW2\n";
         // evolution from j>J bubbles FkW[jk][jt][t,F]
-        FkW[jk] = Fk(Nk[jk], pdk, k, J + 1, taut);
+        FkW[jk] = Fk(Gamma, k, J + 1, Nk[jk], at, Ht, taut);
 
         cout << "boundary_term\n";
         // Laplq_term[jk][jt][t, Lapl q(t,k)]

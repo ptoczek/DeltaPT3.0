@@ -134,7 +134,7 @@ int main (int argc, char *argv[]) {
     pdk = ddist(Gamma, k, jdmax, Ft, taut, at, ttau);
     
     // evolution from j>J bubbles FkW[jt][t,F]
-    FkW = Fk(Nk, pdk, k, J + 1, taut);
+    FkW = Fk(Gamma, k, J + 1, Nk, at, Ht, taut);
 
     // Laplq_term[jk][jt][t, Lapl q(t,k)]
     Laplq_term = Laplq_term_fun(Gamma, k, J + 1, Nk, at, Ht, taut, Ft, gamma_w);

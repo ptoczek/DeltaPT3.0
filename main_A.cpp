@@ -77,6 +77,7 @@ int main (int argc, char *argv[]) {
     vector<vector<vector<double> > > Nk(klist.size()); // average # of nucleated bubbles in the patch of size 1/k
     vector<vector<vector<double> > > gamma_w; // Lorentz factor of uncollided bubble walls
     vector<vector<vector<double> > > Laplq_term(klist.size()); // evaluate the energy flux from j>j_c bubbles from their time and distance distributions
+    vector<vector<vector<double> > > Laplq_term2(klist.size()); // evaluate the energy flux from j>j_c bubbles from their time and distance distributions - control tests
     vector<vector<vector<double> > > LaplPi_term(klist.size()); // evaluate the Laplacian of the anisotropic stress from j>j_c bubbles from their time and distance distributions
     vector<vector<vector<double> > > Pi_term(klist.size()); // evaluate the anisotropic stress scalar potential from j>j_c bubbles from their time and distance distributions
 
@@ -140,9 +141,9 @@ int main (int argc, char *argv[]) {
         pdk = ddist(Gamma, k, jdmax, Ft, taut, at, ttau);
 
 
-        cout << "Compute FkW2\n";
+        cout << "Compute FkW\n";
         // evolution from j>J bubbles FkW[jk][jt][t,F]
-        FkW[jk] = Fk(Nk[jk], pdk, k, J + 1, taut);
+        FkW[jk] = Fk(Gamma, k, J + 1, Nk[jk], at, Ht, taut);
 
         cout << "Laplq_term\n";
         // Laplq_term[jk][jt][t, Lapl q(t,k)]

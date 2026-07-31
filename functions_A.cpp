@@ -99,6 +99,7 @@ void rhoevolutionNG_A(vector<vector<double> >& F, vector<vector<double> >& delta
     vector<double> tauj, dj, rj;
     vector<int> jtn; // iterators for nucleation times
     vector<double> siggam(J, 0.); // collision-history-averaged wall energy per unit area
+    vector<double> S_c(J, 0.); // energy density integral over collided wall fragments
     vector<double> gc0; // used to properly initialize collision-history-averaged wall energy for bubbles nucleated outside
     vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt -- dFnotj[jb][jt][F^{\neq j}, dF^{\neq j}]
 
@@ -178,8 +179,11 @@ void rhoevolutionNG_A(vector<vector<double> >& F, vector<vector<double> >& delta
         for (int j = 0; j < jb; j++) {
             dR = taut[jt][1] - taut[jt - 1][1];
             R_n = taut[jt][1] - taut[jtn[j]][1];
-            siggam[j] -= dR * (siggam[j] / R_n) * (2. + 3. * R_n * a * H);
-            siggam[j] += dR * dFnotj[j][jt][0] * a * rhoV0;
+            // evolve the collision integral only
+            S_c[j] -= dR * (S_c[j] / R_n) * (2. + 3. * R_n * a * H);
+            S_c[j] += dFnotj[j][jt][1] * gamma_w_vec[jtn[j]][jt - jtn[j]][4];
+            // total wall energy density = sum(free + collided)
+            siggam[j] = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]][4] - S_c[j];
         }
 
 
@@ -253,9 +257,9 @@ void rhoevolutionNG_A(vector<vector<double> >& F, vector<vector<double> >& delta
                         jtn[jb] -= 1;
                     }
                     gc0 = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
-                    siggam[jb] = dFnotj[jb][jt][0] * gamma_w_vec[jtn[jb]][jt - jtn[jb]][4];
+                    S_c[jb] = 0.;
                     for (int jc = 0; jc < gc0.size(); jc++) {
-                        siggam[jb] -= dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc];
+                        S_c[jb] += dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc];
                     }
                 }
                 //outfileBub << jt << "   " << dj[jb] << endl;
@@ -283,9 +287,9 @@ void rhoevolutionNG_A(vector<vector<double> >& F, vector<vector<double> >& delta
                             jtn[jb] -= 1;
                         }
                         gc0 = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
-                        siggam[jb] = dFnotj[jb][jt][0] * gamma_w_vec[jtn[jb]][jt - jtn[jb]][4];
+                        S_c[jb] = 0.;
                         for (int jc = 0; jc < gc0.size(); jc++) {
-                            siggam[jb] -= dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc];
+                            S_c[jb] += dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc];
                         }
                     }
                     //outfileBub << jt << "   " << dj[jb] << endl;
@@ -464,55 +468,74 @@ vector<double> findtrange(function<double(double)> Gamma, double Nbarmin, double
     return trange;
 }
 
-// the false vacuum fraction neglecting the first J bubbles - 2d integral - modified precision of integration over pd
-vector<vector<double>> Fk(vector<vector<double>>& Nk, vector<vector<vector<double>>>& pd, const double k, int J, vector<vector<double>>& taut)
+// the fraction of false vacuum including only j>J bubbles
+vector<vector<double>> Fk(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut)
 {
-    const int dd_prec = 1; // determines how precisely pd is probed, make sure it's a divisor of jdmax (defined in main)
-    const double dt = taut[1][0] - taut[0][0];
-    const double dd = dd_prec * (pd[0][1][0] - pd[0][0][0]);
-
-    double t, tau, tauj, Nt, t_jc;
+    vector<vector<double>> F(taut.size());
+    vector<double> Nt(taut.size(), 0.);
     vector<double> tmp(2);
-    vector<vector<double> > F;
-    bool jc_reached = 0;
-    bool Fk_saturated = 0; // once exp(-Nt) underflows, F is approximately 0
-    for (int jt = 0; jt < taut.size(); jt++) {
-        tau = taut[jt][1];
-        t = taut[jt][0];
+    double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
+    double dR;
+    double Ga3n;
+    double dt = taut[1][0] - taut[0][0];
 
-        // integrate the region where Nbark > J
-        Nt = 0.0;
-        if (Fk_saturated) {
-            Nt = 1000.0; // F = exp(-Nt) = 0 to double precision, and Nt is monotonic
-        }
-        else if (jc_reached == 0) {
-            if (Nk[jt][1] >= J) {
-                jc_reached = 1;
-                t_jc = jt;
-            }
-        }
-        else {
-            for (int j = t_jc; j < jt; j++) {
-                if (pd[j].empty()) { continue; } // occurs when the nucleation effectively no longer happens
-                if (Nt > 47.) { break; } // F = exp(-Nt) is already zero to double precision
-                tauj = taut[j][1];
-                for (int jd = 0; jd < pd[0].size(); jd += dd_prec) {
-                    Nt += dt * dd * Nk[j][2] * pd[j][jd][2] * Vfrac(radius(tau, tauj), pd[j][jd][0], k);
-                }
-            }
-            if (Nt > 46.0 || (jt < (int)pd.size() && pd[jt].empty())) { Fk_saturated = 1; } // saturate at threshold or when nucleation rows end
-        }
-
-        tmp[0] = t;
-        tmp[1] = exp(-Nt);
-        F.push_back(tmp);
+    // find the timestep at which bubble cutoff J is reached
+    int jt = 0;
+    while (Nk[jt][1] < J) {
+        jt++;
     }
+    int jt0 = jt; // point to the start of approximation
+
+
+    // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
+    // when the nucleation time remains fixed
+    vector<double> gamma_w_c;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) { //loop over nucleation times before bubble j_c nucleates
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
+        Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        //jt = jt0 gives 0 bc R(t, t_*) = 0
+        for (jt = jt0 + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+
+
+            if (Rtt0 <= 2 / k) { // Theta function
+                Nt[jt] += PI * k / 24. * pow(Rtt0, 3.0) * ((3. * Rttn + Rt0tn) * (6. + k * Rt0tn * (6. + k * Rt0tn)) - (Rttn + 3. * Rt0tn) * k * k * Rttn * Rttn) * dt * Ga3n; // power of a is due to integration over the cosmic (not conformal) time
+            }
+            else {
+                cout << "2/k - R(t, t_*) < 0\n";
+            }
+        }
+    }
+
+    for (int jt_n = jt0; jt_n < taut.size(); jt_n++) { // loop over times after bubble j_c is nucleated
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
+        for (jt = jt_n + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+
+            Nt[jt] += 4. * PI / 3. * pow(Rttn, 3.0) * dt * Ga3n; // power of a is due to integration over the cosmic (not conformal) time
+        }
+    }
+
+    for (int jt = 0; jt < taut.size(); jt++) {
+        tmp[0] = taut[jt][0];
+        tmp[1] = exp(-Nt[jt]);
+        F[jt] = tmp;
+    }
+
     return F;
 }
 
 // the evolution of wall gamma factor (times sigma) before collision obtained by solving (2.5) from 2305.04924
 // we approximate the \sqrt(1-1/gamma^2) term by 1, since it's only relevant for R~R_H, when gamma >> 1
-// we additionally assume P_{fric} << \Delta V and we set \Delta V to 1 for the purpose of computing gamma*sigma
+// we additionally assume P_{fric} << \Delta V
 vector<vector<vector<double>>> gamma_w_fun(vector<vector<double>>& taut, vector<vector<double>>& at, vector<vector<double>>& Ht, const double rhoV0)
 {
     vector<vector<vector<double> > > gamma_w_tmp; // gamma_w[jt_n][jt][t, t_n, tau, tau_n, gamma]
@@ -630,8 +653,9 @@ vector<vector<double>> Laplq_term_fun(function<double(double)> Gamma, const doub
     vector<vector<double>> Laplq_vec(taut.size());
     vector<double> tmp(2);
     double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
-    double gamma0, dR;
+    double dR;
     double dt = taut[1][0] - taut[0][0];
+    double Ga3n;
     double energy_sum;
     vector<vector<double> > dF;
 
@@ -665,8 +689,16 @@ vector<vector<double>> Laplq_term_fun(function<double(double)> Gamma, const doub
     // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
     // when the nucleation time remains fixed
     vector<double> gamma_w_c;
+    double S_c; // energy density integral over collided wall fragments
     for (int jt_n = 0; jt_n < jt0; jt_n++) {
-        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1
+        S_c = 0.;
+        for (int jc = 0; jc < gamma_w_c.size(); jc++) {
+            S_c += gamma_w_c[jc] * dF[jt_n + jc + 1][1];
+        }
+
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
         Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
 
         //jt = jt0 gives 0 bc R(t, t_*) = 0
@@ -675,19 +707,14 @@ vector<vector<double>> Laplq_term_fun(function<double(double)> Gamma, const doub
             dR = taut[jt][1] - taut[jt - 1][1];
             Rttn = radius(taut[jt][1], taut[jt_n][1]);
             Rtt0 = radius(taut[jt][1], taut[jt0][1]);
-            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4];
 
-            // evolve the collided part of gamma
-            for (int i = 0; i < gamma_w_c.size(); i++) {
-                gamma0 = gamma_w_c[i];
-                gamma_w_c[i] -= dR * (2. * gamma0 / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
-                energy_sum -= gamma_w_c[i] * dF[jt_n + i + 1][1]; // jt_n + i + 1 = jtc
-            }
-            gamma_w_c.push_back(gamma_w_vec[jt_n][jt - jt_n][4]);
-            energy_sum -= gamma_w_c[gamma_w_c.size() - 1] * dF[jt][1]; // add part at t_c = t
+            // evolve gamma*sigma
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            S_c += gamma_w_vec[jt_n][jt - jt_n][4] * dF[jt][1];
+            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4] - S_c;
 
             if (Rtt0 <= 2. / k) { // Theta function
-                Laplq_vec[jt][1] -= 3 * PI * pow(k, 3.0) / (4 * at[jt][1]) * Rtt0 * (2. / k - Rtt0) * dt * (Rttn + Rt0tn) * (2. / k + Rttn + Rt0tn) * Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+                Laplq_vec[jt][1] -= 3 * PI * pow(k, 3.0) / (4 * at[jt][1]) * Rtt0 * (2. / k - Rtt0) * dt * (Rttn + Rt0tn) * (2. / k + Rttn + Rt0tn) * Ga3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
             }
             else {
                 cout << "2/k - R(t, t_*) < 0\n";
@@ -706,8 +733,9 @@ vector<vector<double>> LaplPi_term_fun(function<double(double)> Gamma, const dou
     vector<vector<double>> LaplPi_vec(taut.size());
     vector<double> tmp(2);
     double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
-    double gamma0, dR;
+    double dR;
     double dt = taut[1][0] - taut[0][0];
+    double Ga3n;
     double energy_sum;
     vector<vector<double> > dF;
 
@@ -741,8 +769,16 @@ vector<vector<double>> LaplPi_term_fun(function<double(double)> Gamma, const dou
     // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
     // when the nucleation time remains fixed
     vector<double> gamma_w_c;
+    double S_c; // energy density integral over collided wall fragments
     for (int jt_n = 0; jt_n < jt0; jt_n++) {
         gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int jc = 0; jc < gamma_w_c.size(); jc++) {
+            S_c += gamma_w_c[jc] * dF[jt_n + jc + 1][1];
+        }
+
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
         Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
 
         //jt = jt0 gives 0 bc R(t, t_*) = 0
@@ -751,22 +787,17 @@ vector<vector<double>> LaplPi_term_fun(function<double(double)> Gamma, const dou
             dR = taut[jt][1] - taut[jt - 1][1];
             Rttn = radius(taut[jt][1], taut[jt_n][1]);
             Rtt0 = radius(taut[jt][1], taut[jt0][1]);
-            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4];
 
-            // evolve the collided part of gamma
-            for (int i = 0; i < gamma_w_c.size(); i++) {
-                gamma0 = gamma_w_c[i];
-                gamma_w_c[i] -= dR * (2. * gamma0 / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
-                energy_sum -= gamma_w_c[i] * dF[jt_n + i + 1][1]; // jt_n + i + 1 = jtc
-            }
-            gamma_w_c.push_back(gamma_w_vec[jt_n][jt - jt_n][4]);
-            energy_sum -= gamma_w_c[gamma_w_c.size() - 1] * dF[jt][1]; // add part at t_c = t
+            // evolve gamma*sigma
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            S_c += gamma_w_vec[jt_n][jt - jt_n][4] * dF[jt][1];
+            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4] - S_c;
 
             if (Rtt0 <= 2 / k) { // Theta function
-                LaplPi_vec[jt][1] += 3 * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 1.0)) * Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0) * (1. / Rttn) * (1./6.) * Rtt0 * Rtt0 * dt * pow(Rttn + Rt0tn, 2.0) * (6. * pow(k, -2.0) + 6. * Rt0tn / k - Rtt0 * (Rttn + Rt0tn)) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+                LaplPi_vec[jt][1] += 3. * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 1.0)) * Ga3n * (1. / Rttn) * (1./6.) * Rtt0 * Rtt0 * dt * pow(Rttn + Rt0tn, 2.0) * (6. / k / k + 6. * Rt0tn / k - Rtt0 * (Rttn + Rt0tn)) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
             }
             else {
-                cout << "2/k - R(t, t_*) < 0\n";
+                LaplPi_vec[jt][1] += 4. * PI / at[jt][1] * Ga3n * (1. / Rttn) * dt * pow(1. / k + Rt0tn, 3.0); // power of a is due to integration over the cosmic (not conformal) time
             }
         }
     }
@@ -782,8 +813,9 @@ vector<vector<double>> Pi_term_fun(function<double(double)> Gamma, const double 
     vector<vector<double>> Pi_vec(taut.size());
     vector<double> tmp(2);
     double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
-    double gamma0, dR;
+    double dR;
     double dt = taut[1][0] - taut[0][0];
+    double Ga3n;
     double energy_sum;
     vector<vector<double> > dF;
 
@@ -818,9 +850,17 @@ vector<vector<double>> Pi_term_fun(function<double(double)> Gamma, const double 
     // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
     // when the nucleation time remains fixed
     vector<double> gamma_w_c;
+    double S_c; // energy density integral over collided wall fragments
     for (int jt_n = 0; jt_n < jt0; jt_n++) { //loop over nucleation times before bubble j_c nucleates
         gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int jc = 0; jc < gamma_w_c.size(); jc++) {
+            S_c += gamma_w_c[jc] * dF[jt_n + jc + 1][1];
+        }
+
         Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
 
         //jt = jt0 gives 0 bc R(t, t_*) = 0
         for (jt = jt0 + 1; jt < taut.size(); jt++) {
@@ -828,45 +868,38 @@ vector<vector<double>> Pi_term_fun(function<double(double)> Gamma, const double 
             dR = taut[jt][1] - taut[jt - 1][1];
             Rttn = radius(taut[jt][1], taut[jt_n][1]);
             Rtt0 = radius(taut[jt][1], taut[jt0][1]);
-            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4];
 
-            // evolve the collided part of gamma
-            for (int i = 0; i < gamma_w_c.size(); i++) {
-                gamma0 = gamma_w_c[i];
-                gamma_w_c[i] -= dR * (2. * gamma0 / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
-                energy_sum -= gamma_w_c[i] * dF[jt_n + i + 1][1]; // jt_n + i + 1 = jtc
-            }
-            gamma_w_c.push_back(gamma_w_vec[jt_n][jt - jt_n][4]);
-            energy_sum -= gamma_w_c[gamma_w_c.size() - 1] * dF[jt][1]; // add part at t_c = t
+            // evolve gamma*sigma
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            S_c += gamma_w_vec[jt_n][jt - jt_n][4] * dF[jt][1];
+            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4] - S_c;
 
             if (Rtt0 <= 2 / k) { // Theta function
-                Pi_vec[jt][1] += PI * k / (960 * at[jt][1]) * pow(Rtt0, 4.0) * (24. * (1. + k * Rt0tn) * (5. * Rttn + 4. * Rt0tn + Rt0tn * Rt0tn / Rttn) - k * k * (Rttn + Rt0tn) * (5. * Rttn * Rttn + 15. * Rttn * Rt0tn - 25. * Rt0tn * Rt0tn + 3. * pow(Rt0tn, 3.0) / Rttn)) * dt * Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+                Pi_vec[jt][1] += PI * k / (960 * at[jt][1]) * pow(Rtt0, 4.0) * (24. * (1. + k * Rt0tn) * (5. * Rttn + 4. * Rt0tn + Rt0tn * Rt0tn / Rttn) - k * k * (Rttn + Rt0tn) * (5. * Rttn * Rttn + 15. * Rttn * Rt0tn - 25. * Rt0tn * Rt0tn + 3. * pow(Rt0tn, 3.0) / Rttn)) * dt * Ga3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
             }
             else {
-                cout << "2/k - R(t, t_*) < 0\n";
+                Pi_vec[jt][1] += 2. * PI / (15. * at[jt][1]) * pow(k, -5.0) * (6. + k * (2. * k*k*k*k * pow(Rttn, 5.0) + 24. * Rt0tn - 5. * k * Rttn * Rttn * pow(1. + k * Rt0tn, 3.0) + 3. * k * Rt0tn * Rt0tn * (13. + k * Rt0tn * (11. + k * Rt0tn * (5. + k * Rt0tn))) ) ) * dt * Ga3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
             }
         }
     }
 
     for (int jt_n = jt0; jt_n < taut.size(); jt_n++) { // loop over times after bubble j_c is nucleated
         gamma_w_c.clear(); // bubbles nucleate just before the loop over jt starts
+        S_c = 0.;
+
+        Ga3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
 
         for (jt = jt_n + 1; jt < taut.size(); jt++) {
 
             dR = taut[jt][1] - taut[jt - 1][1];
             Rttn = radius(taut[jt][1], taut[jt_n][1]);
-            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4];
 
-            // evolve the collided part of gamma
-            for (int i = 0; i < gamma_w_c.size(); i++) {
-                gamma0 = gamma_w_c[i];
-                gamma_w_c[i] -= dR * (2. * gamma0 / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
-                energy_sum -= gamma_w_c[i] * dF[jt_n + i + 1][1]; // jt_n + i + 1 = jtc
-            }
-            gamma_w_c.push_back(gamma_w_vec[jt_n][jt - jt_n][4]);
-            energy_sum -= gamma_w_c[gamma_w_c.size() - 1] * dF[jt][1]; // add part at t_c = t
+            // evolve gamma*sigma
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            S_c += gamma_w_vec[jt_n][jt - jt_n][4] * dF[jt][1];
+            energy_sum = Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n][4] - S_c;
 
-            Pi_vec[jt][1] += 4. * PI / (15. * at[jt][1]) * pow(Rttn, 4.0) * dt * Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+            Pi_vec[jt][1] += 4. * PI / (15. * at[jt][1]) * pow(Rttn, 4.0) * dt * Ga3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
         }
     }
 

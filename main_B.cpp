@@ -25,10 +25,12 @@ int main (int argc, char *argv[]) {
     int jdmax = 20000; // precision in the binning of nucleation distance generating function 
     
     // find the time range so that barN(tmin,kmax)=10^-7 and barF(tmax)=10^-5
-    vector<double> trange = findtrange(Gamma, 0.0000001, 0.00001);
-    int jtmax = 3200; // number of timesteps
+    //vector<double> trange = findtrange(Gamma, 0.0000001, 0.00001);
+    // find the time range so that barN(tmin,kmax)=10^-7 and a(tmax)H(kmax) = 0.5 kmax
+    vector<double> trange = findtrange2(Gamma, 0.0000001, 0.5);
+    int jtmax = 6400; // number of timesteps
     double tmin = trange[0]; double tmax = trange[1];
-    double dt = (tmax-tmin)/(1.0*jtmax);
+    double dt = (tmax - tmin) / (1.0 * jtmax);
    
     // average evolution
     vector<vector<double> > Ft, taut, at, Ht, rhoRt, rhoVt, ttau;
@@ -182,7 +184,7 @@ int main (int argc, char *argv[]) {
                 output_counter++;
 
 
-                filename_c = "results_combined_B_delta_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
+                filename_c = "results_combined_delta_B_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
                 outfile_c.open(filename_c.c_str());
                 for (int jt = 0; jt < at.size(); jt++) {
                     outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << q_free[jt][1] << "   " << q[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
@@ -194,7 +196,7 @@ int main (int argc, char *argv[]) {
             if (jk == 12 && output_counter_rand < 10) {
                 output_counter_rand++;
 
-                filename_c = "results_combined_B_rand_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
+                filename_c = "results_combined_rand_B_beta_" + to_string_prec(beta, 3) + "_gammaperbeta_" + to_string_prec(gammapbeta, 3) + "_" + to_string(js) + ".dat";
                 outfile_c.open(filename_c.c_str());
                 for (int jt = 0; jt < at.size(); jt++) {
                     outfile_c << F[jt][0] << "   " << F[jt][1] << "   " << delta_C[jt][1] << "   " << delta[jt][1] << "   " << phi[jt][1] << "   " << psi[jt][1] << "   " << q_free[jt][1] << "   " << q[jt][1] << "   " << Laplq[jt][1] << "   " << R[jt][1] << "   " << Pi[jt][1] << "   " << Lapl_Pi[jt][1] << endl;
@@ -203,26 +205,78 @@ int main (int argc, char *argv[]) {
                 outfile_c.close();
             }
 
-            // bin the delta_N, delta_C, phi and R distributions
-            x0 = interpolate(tklist[jk], delta);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            deltaNbins[jbin][jk+1] += xbin;
+            if (k / kmax >= 0.5) { // if the scale re-enters horizon before the simulation ends, we can directly read the values of perturbations 
+                // bin the delta_N, delta_C, phi, psi and R distributions
+                x0 = interpolate(tklist[jk], delta);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaNbins[jbin][jk + 1] += xbin;
 
-            x0 = interpolate(tklist[jk], delta_C);
-            jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
-            deltaCbins[jbin][jk + 1] += xbin;
-            
-            x0 = interpolate(tklist[jk], phi);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            phibins[jbin][jk+1] += xbin;
+                x0 = interpolate(tklist[jk], delta_C);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaCbins[jbin][jk + 1] += xbin;
 
-            x0 = interpolate(tklist[jk], psi);
-            jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
-            psibins[jbin][jk + 1] += xbin;
-            
-            x0 = interpolate(tklist[jk], R);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            Rbins[jbin][jk+1] += xbin;
+                x0 = interpolate(tklist[jk], phi);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                phibins[jbin][jk + 1] += xbin;
+
+                x0 = interpolate(tklist[jk], psi);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                psibins[jbin][jk + 1] += xbin;
+
+                x0 = interpolate(tklist[jk], R);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                Rbins[jbin][jk + 1] += xbin;
+            }
+
+            else {
+                double t = at[jtmax - 1][0];
+                double a_hor = at[jtmax - 1][1];
+                double H_hor = Ht[jtmax - 1][1];
+                double rhoR_hor;
+                double deltaN_hor = delta[jtmax - 1][1];
+                double deltaC_hor = delta_C[jtmax - 1][1];
+                double phi_hor = phi[jtmax - 1][1];
+                double psi_hor = psi[jtmax - 1][1];
+                double R_hor = R[jtmax - 1][1];
+                double q_hor = q[jtmax - 1][1];
+                // evolve perturbations until the scale re-enters horizon with the assumption that the sources have already decayed
+                while (a_hor * H_hor > k) {
+                    // radiation domination
+                    H_hor -= 2.0 * H_hor * H_hor * dt;
+                    a_hor += H_hor * a_hor * dt;
+                    t += dt;
+                    rhoR_hor = 3. * H_hor * H_hor / 8. / PI;
+
+                    deltaC_hor += (H_hor * deltaC_hor + k * k * q_hor / a_hor / rhoR_hor) * dt;
+                    deltaN_hor += dt * k * k * q_hor / a_hor / rhoR_hor;
+                    phi_hor -= (H_hor * phi_hor + 4. * PI * a_hor * q_hor) * dt;
+                    psi_hor -= (H_hor * phi_hor + 4. * PI * a_hor * q_hor) * dt;
+
+                    q_hor -= dt * (4. * H_hor * q_hor + (4. * rhoR_hor / 3.) * (phi_hor + deltaN_hor / 3.0) / a_hor);
+                    R_hor = psi_hor - a_hor * H_hor * q_hor / (4. * rhoR_hor / 3.);
+                }
+
+                // bin the delta_N, delta_C, phi, psi and R distributions
+                x0 = deltaN_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaNbins[jbin][jk + 1] += xbin;
+
+                x0 = deltaC_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaCbins[jbin][jk + 1] += xbin;
+
+                x0 = phi_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                phibins[jbin][jk + 1] += xbin;
+
+                x0 = psi_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                psibins[jbin][jk + 1] += xbin;
+
+                x0 = R_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                Rbins[jbin][jk + 1] += xbin;
+            }
 
         }
 

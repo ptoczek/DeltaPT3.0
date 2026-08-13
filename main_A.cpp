@@ -25,8 +25,10 @@ int main (int argc, char *argv[]) {
     int jdmax = 20000; // precision in binning of nucleation distance generating function
     
     // find the time range so that barN(tmin,kmax)=10^-7 and barF(tmax)=10^-5
-    vector<double> trange = findtrange(Gamma, 0.0000001, 0.00001);
-    int jtmax = 3200; // number of timesteps
+    //vector<double> trange = findtrange(Gamma, 0.0000001, 0.00001);
+    // find the time range so that barN(tmin,kmax)=10^-7 and a(tmax)H(kmax) = 0.5 kmax
+    vector<double> trange = findtrange2(Gamma, 0.0000001, 0.5);
+    int jtmax = 6400; // number of timesteps
     double tmin = trange[0]; double tmax = trange[1];
     double dt = (tmax-tmin)/(1.0*jtmax);
    
@@ -77,7 +79,6 @@ int main (int argc, char *argv[]) {
     vector<vector<vector<double> > > Nk(klist.size()); // average # of nucleated bubbles in the patch of size 1/k
     vector<vector<vector<double> > > gamma_w; // Lorentz factor of uncollided bubble walls
     vector<vector<vector<double> > > Laplq_term(klist.size()); // evaluate the energy flux from j>j_c bubbles from their time and distance distributions
-    vector<vector<vector<double> > > Laplq_term2(klist.size()); // evaluate the energy flux from j>j_c bubbles from their time and distance distributions - control tests
     vector<vector<vector<double> > > LaplPi_term(klist.size()); // evaluate the Laplacian of the anisotropic stress from j>j_c bubbles from their time and distance distributions
     vector<vector<vector<double> > > Pi_term(klist.size()); // evaluate the anisotropic stress scalar potential from j>j_c bubbles from their time and distance distributions
 
@@ -196,27 +197,79 @@ int main (int argc, char *argv[]) {
                 outfile_c.close();
             }
 
+            if (k / kmax >= 0.5) { // if the scale re-enters horizon before the simulation ends, we can directly read the values of perturbations 
+                // bin the delta_N, delta_C, phi, psi and R distributions
+                x0 = interpolate(tklist[jk], delta);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaNbins[jbin][jk + 1] += xbin;
 
-            // bin the delta_N, delta_C, phi, psi and R distributions
-            x0 = interpolate(tklist[jk], delta);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            deltaNbins[jbin][jk+1] += xbin;
+                x0 = interpolate(tklist[jk], delta_C);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaCbins[jbin][jk + 1] += xbin;
 
-            x0 = interpolate(tklist[jk], delta_C);
-            jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
-            deltaCbins[jbin][jk + 1] += xbin;
+                x0 = interpolate(tklist[jk], phi);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                phibins[jbin][jk + 1] += xbin;
+
+                x0 = interpolate(tklist[jk], psi);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                psibins[jbin][jk + 1] += xbin;
+
+                x0 = interpolate(tklist[jk], R);
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                Rbins[jbin][jk + 1] += xbin;
+            }
+
+            else {
+                double t = at[jtmax - 1][0];
+                double a_hor = at[jtmax - 1][1];
+                double H_hor = Ht[jtmax - 1][1];
+                double rhoR_hor;
+                double deltaN_hor = delta[jtmax - 1][1];
+                double deltaC_hor = delta_C[jtmax - 1][1];
+                double phi_hor = phi[jtmax - 1][1];
+                double psi_hor = psi[jtmax - 1][1];
+                double R_hor = R[jtmax - 1][1];
+                double q_hor = q[jtmax - 1][1];
+                // evolve perturbations until the scale re-enters horizon with the assumption that the sources have already decayed
+                while (a_hor * H_hor > k) {
+                    // radiation domination
+                    H_hor -= 2.0 * H_hor * H_hor * dt;
+                    a_hor += H_hor * a_hor * dt;
+                    t += dt;
+                    rhoR_hor = 3. * H_hor * H_hor / 8. / PI;
+
+                    deltaC_hor += H_hor * deltaC_hor * dt;
+                    phi_hor -= (H_hor * phi_hor + 4. * PI * a_hor * q_hor) * dt;
+                    psi_hor -= (H_hor * phi_hor + 4. * PI * a_hor * q_hor) * dt;
+
+                    q_hor -= dt * (4. * H_hor * q_hor + (4. * rhoR_hor / 3.) * (phi_hor + deltaN_hor / 3.0) / a_hor);
+                    R_hor = psi_hor - a_hor * H_hor * q_hor / (4. * rhoR_hor / 3.);
+                }
+
+                // bin the delta_N, delta_C, phi, psi and R distributions
+                x0 = deltaN_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaNbins[jbin][jk + 1] += xbin;
+
+                x0 = deltaC_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                deltaCbins[jbin][jk + 1] += xbin;
+
+                x0 = phi_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                phibins[jbin][jk + 1] += xbin;
+
+                x0 = psi_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                psibins[jbin][jk + 1] += xbin;
+
+                x0 = R_hor;
+                jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
+                Rbins[jbin][jk + 1] += xbin;
+            }
+
             
-            x0 = interpolate(tklist[jk], phi);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            phibins[jbin][jk+1] += xbin;
-
-            x0 = interpolate(tklist[jk], psi);
-            jbin = max(0, min(Nbins - 1, (int)round(Nbins * (x0 + 1.0) / 2.0)));
-            psibins[jbin][jk + 1] += xbin;
-            
-            x0 = interpolate(tklist[jk], R);
-            jbin = max(0, min(Nbins-1, (int) round(Nbins*(x0+1.0)/2.0)));
-            Rbins[jbin][jk+1] += xbin;
 
         }
 

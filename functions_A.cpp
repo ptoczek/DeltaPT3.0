@@ -468,6 +468,44 @@ vector<double> findtrange(function<double(double)> Gamma, double Nbarmin, double
     return trange;
 }
 
+// finds the time range where the computation should be performed
+vector<double> findtrange2(function<double(double)> Gamma, double Nbarmin, double kmin) {
+    vector<double> trange(2);
+    vector<vector<double> > Ft, taut, at, Ht, rhoRt, rhoVt, ttau;
+    vector<double> tmp(2);
+
+    int jtmax = 10000;
+    double dt = 0.001;
+    tmp = averageevolution(Gamma, -3.0, jtmax, dt, Ft, taut, ttau, at, Ht, rhoRt, rhoVt);
+
+    double kmax = tmp[0];
+    double tkmax = tmp[1];
+
+    vector<vector<double> > Nk = Nbark(Gamma, kmax, Ft, taut, at);
+
+    vector<vector<double> > Nt(jtmax, vector<double>(2, 0.0));
+    for (int jt = 0; jt < jtmax; jt++) {
+        Nt[jt][0] = Nk[jt][0];
+        Nt[jt][1] = Nk[jt][1];
+    }
+
+    vector<vector<double> > kt;
+    for (int jt = 0; jt < jtmax; jt++) {
+        tmp[0] = Ft[jt][0];
+        tmp[1] = 1 / at[jt][1] / Ht[jt][1]; // 1/aH is a growing function after tkmax
+        if (tmp[0] > tkmax) {
+            kt.push_back(tmp);
+        }
+    }
+
+    trange[0] = findrootG(Nbarmin, dt, Nt);
+    trange[1] = findrootG(1 / kmin / kmax, dt, kt);
+
+    cout << Ft[jtmax - 1][0] << "   " << trange[1] << endl;
+
+    return trange;
+}
+
 // the fraction of false vacuum including only j>J bubbles
 vector<vector<double>> Fk(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut)
 {

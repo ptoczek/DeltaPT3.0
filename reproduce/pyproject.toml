@@ -1,0 +1,9 @@
+[project]
+name = "deltapt-reproduce"
+version = "1.0.0"
+description = "Figures of the deltaPT 3.0 papers on PBHs from first-order phase transitions"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "matplotlib"]
+
+[tool.setuptools]
+packages = ["deltapt"]

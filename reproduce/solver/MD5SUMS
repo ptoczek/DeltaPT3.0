@@ -1,4 +1,4 @@
-8443ef844f528a2e874d3e3de7f1beec  README.md
+26794955604c110936cb3824d645287c  README.md
 7b13fd090d7fc148d41a51a447f06de8  build.sh
 b147e8ac1833545c75a28b3fc958547f  catalogue/sigmagamma_dump.patch
 f0a4a4ff59430ce2bd619942b59fdc4c  catalogue/src_A/basics.cpp
@@ -11,7 +11,7 @@ b50aaa37640637eb24ba047a7e349faf  catalogue/src_B/functions.h
 e7b7989c16423249c4b0e05fe2e3708a  jobs/check_build.sh
 962439618b436cda4826d07c5be11832  jobs/fast.slurm
 97f4dc43dc67951cbab5535cad6c0205  jobs/precise.slurm
-228cdf426af851ac82081440cf9745b1  jobs/run_catalogue.sh
+6d06baaad1fc14579097642de84ba612  jobs/run_catalogue.sh
 25b9d4919fb23f47622364bc1be89c00  jobs/run_fast_highrate.sh
 80bfabac2686ec5243100aef1cd41145  jobs/run_validation.sh
 2368660a496e989a1edefe8de0917475  jobs/tasks_precise_A.txt

@@ -1,0 +1,60 @@
+# Wall-energy dump used to write data/catalogue/sigmagamma_dump_A_g1692999.dat.gz.
+# Apply inside a copy of catalogue/src_A with 'patch -p0'. It adds the SIGGAM_DUMP output
+# (per-bubble collision-averaged wall energy of the walls j = 1, 3, 5, 18 and 100 in order
+# of arrival, solver index j - 1) to rhoevolutionNG_new, and in profbatch snaps catalogue
+# times that sit within 1e-12 of a grid node onto that node, so a catalogue written on
+# another platform passes the grid check.
+--- functions.cpp
++++ functions.cpp
+@@ -1,5 +1,9 @@
+ #include <cmath>
+ #include "functions.h"
++#include <fstream>
++#include <cstdlib>
++// SIGGAM_DUMP patch (scratch copy only): per-bubble collision-averaged wall energy, Eq. 21
++static std::ofstream* g_sgdump = nullptr;
+ 
+ // evolution of the Universe on average, returns {kmax,tkmax}
+ vector<double> averageevolution(function<double(double)> Gamma, const double tmin, const int jtmax, const double dt, vector<vector<double> > &Ft, vector<vector<double> > &taut, vector<vector<double> > &ttau, vector<vector<double> > &at, vector<vector<double> > &Ht, vector<vector<double> > &rhoRt, vector<vector<double> > &rhoVt) {
+\ No newline at end of file
+@@ -113,6 +117,8 @@
+ // computation in the Newtonian gauge, with the correction to the bubble radius only
+ void rhoevolutionNG_new(vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi, vector<vector<double> >& deltaP_out, vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ, std::vector<std::vector<double>>* histout, std::vector<std::vector<double>>* histin) {
+ 
++    if (!g_sgdump && getenv("SIGGAM_DUMP")) { g_sgdump = new std::ofstream(getenv("SIGGAM_DUMP")); g_sgdump->precision(12);
++        (*g_sgdump) << "# t tau j eta_nuc d jtn Fnotj sg_free unc frag siggam a H\n"; }
+     const double dt = at[1][0] - at[0][0];
+     double rhoV0 = rhoVt[0][1];
+     const double rhoVcut = 1e-10 * rhoV0; // once the false vacuum is numerically gone, nucleation and collision bookkeeping switch off
+\ No newline at end of file
+@@ -306,6 +312,14 @@
+         for (int j = 0; j < jb; j++) {
+             v_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+             siggam_v = v_temp; // collision-averaged sigma*gamma of bubble j (code units, ~ a*sigma*gamma)
++            if (g_sgdump && (j == 0 || j == 2 || j == 4 || j == 17 || j == 99)) {
++                const bool inwin = (jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size();
++                const double Fnj = (jt < (int)dFnotj[j].size()) ? dFnotj[j][jt][0] : -1.;
++                const double gfree = inwin ? gamma_w_vec[jtn[j]][jt - jtn[j]] : -1.;
++                const double unc = (inwin && jt < (int)dFnotj[j].size()) ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.;
++                (*g_sgdump) << t << " " << tau << " " << j << " " << tauj[j] << " " << dj[j] << " " << jtn[j] << " "
++                            << Fnj << " " << gfree << " " << unc << " " << -Sfrag[j] << " " << siggam_v << " " << a << " " << H << "\n";
++            }
+             v_temp *= -Vfrac(rj[j], dj[j], k) * pow(a, -1.0); // corrected power of a
+             v += v_temp;
+ 
+\ No newline at end of file
+--- main_CL_global.cpp
++++ main_CL_global.cpp
+@@ -422,7 +422,11 @@
+                     for (int j = 0; j < N; j++) if (keep[j]) { red_e[m].push_back(E[j]); red_d[m].push_back(D[j]); }
+                     ncat[m] = N;
+                     double gr = 0.0;
+-                    for (double e : red_e[m]) {
++                    for (double& e : red_e[m]) {   // SCRATCH PATCH: snap 1-ulp platform offsets to the node
++                        int jt0 = (int)finditerG(e, taut), best = jt0;
++                        for (int c = jt0 - 1; c <= jt0 + 1; c++)
++                            if (c >= 0 && c < (int)taut.size() && fabs(e - taut[c][1]) < fabs(e - taut[best][1])) best = c;
++                        if (fabs(e - taut[best][1]) < 1e-12) e = taut[best][1];
+                         int jt = (int)finditerG(e, taut);
+                         gr = max(gr, fabs(e - taut[jt][1]));
+                     }

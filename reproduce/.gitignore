@@ -1,0 +1,8 @@
+# downloaded or regenerated data, and figures
+data/*
+!data/README.md
+!data/fetch.py
+output/
+__pycache__/
+*.egg-info/
+solver/**/build/

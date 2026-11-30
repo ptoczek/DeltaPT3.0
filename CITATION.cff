@@ -1,0 +1,57 @@
+cff-version: 1.2.0
+message: >-
+  If you use deltaPT 3.0, please cite the papers below. The solver at the root of
+  this repository was written by Piotr Toczek. The reproduce/ folder, which makes
+  every figure of the two papers, was written by Yann Gouttenoire with the help of
+  Claude (Anthropic).
+title: "deltaPT 3.0"
+type: software
+repository-code: "https://github.com/Ptoczek/deltaPT3.0"
+license: MIT
+version: "3.0"
+date-released: "2026-12-01"
+authors:
+  - family-names: Toczek
+    given-names: Piotr
+    affiliation: "Faculty of Physics, University of Warsaw"
+  - family-names: Gouttenoire
+    given-names: Yann
+    affiliation: "Institut d'Astrophysique de Paris (IAP), CNRS, Sorbonne Université"
+  - family-names: Lewicki
+    given-names: Marek
+    affiliation: "Faculty of Physics, University of Warsaw"
+  - family-names: Vaskonen
+    given-names: Ville
+    affiliation: "Keemilise ja bioloogilise füüsika instituut, Tallinn"
+preferred-citation:
+  type: article
+  title: "Linear Perturbation Theory for Cosmological First-Order Phase Transitions"
+  authors:
+    - family-names: Gouttenoire
+      given-names: Yann
+    - family-names: Lewicki
+      given-names: Marek
+    - family-names: Toczek
+      given-names: Piotr
+    - family-names: Vaskonen
+      given-names: Ville
+  year: 2026
+  identifiers:
+    - type: other
+      value: "arXiv:XXXX.XXXXX"
+references:
+  - type: article
+    title: "Completing the Picture of Primordial Black Hole Formation from First-Order Phase Transitions"
+    authors:
+      - family-names: Gouttenoire
+        given-names: Yann
+      - family-names: Lewicki
+        given-names: Marek
+      - family-names: Toczek
+        given-names: Piotr
+      - family-names: Vaskonen
+        given-names: Ville
+    year: 2026
+    identifiers:
+      - type: other
+        value: "arXiv:XXXX.XXXXX"

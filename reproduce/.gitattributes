@@ -1,0 +1,2 @@
+# Keep the solver sources byte for byte, so that solver/MD5SUMS checks on a fresh clone.
+solver/** -text

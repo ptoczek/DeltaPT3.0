@@ -1,0 +1,2868 @@
+#include <cmath>
+#include "functions.h"
+
+// evolution of the Universe on average, returns {kmax,tkmax}
+vector<double> averageevolution(function<double(double)> Gamma, const double tmin, const int jtmax, const double dt, vector<vector<double> > &Ft, vector<vector<double> > &taut, vector<vector<double> > &ttau, vector<vector<double> > &at, vector<vector<double> > &Ht, vector<vector<double> > &rhoRt, vector<vector<double> > &rhoVt) {
+    
+    // initial state in vacuum dominance:
+    double H = 1.0;
+    double t = tmin, a = exp(H*tmin), tau = (1.0 - exp(-H*tmin))/H;
+    double rhoR = 0.0001*3.0*pow(H,2.0)/(8.0*PI);
+    double rhoV0 = 3.0*pow(H,2.0)/(8.0*PI) - rhoR; // G -> 1
+    double F = 1.0, F0 = 1.0;
+    vector<double> tmp(2);
+    double Nt, kmax = 0.0, tkmax;
+    // RECENTRED moments S_k = sum_j g_j (tau - tau_j)^k, maintained about the
+    // CURRENT conformal time and advanced each step by the exact binomial
+    // recentring with the small increment dtau = dt/a.
+    //
+    // WHY (2026-08-24, the beta/H* <= 3 failure; mechanism as MEASURED by the
+    // verification harness, not as first guessed). The raw moments
+    // M_k = sum_j g_j tau_j^k with Nt = (((M0 tau - 3 M1) tau + 3 M2) tau - M3)
+    // are algebraically identical but catastrophically ill-conditioned when
+    // |tau| is large. The initialisation tau = (1 - e^{-H tmin})/H with H = 1
+    // is designed to cancel to tau ~ 0 near the transition, but the actual
+    // background carries an initial radiation fraction of 1e-4, so its H
+    // settles at sqrt(1 - 1e-4) < 1 and the cancellation misses by
+    // +4.0e-5 e^{|tmin|}, independent of dt: tau near the transition is +0.03
+    // for a probe window starting at -6, +6.5 at -12, +1.06e6 at -24. At -24
+    // (beta = 3) the cubic's intermediate terms reach ~2.5e18 for an O(1)
+    // result, the round-off garbage in Nt oscillates to ~ -20, F = exp(-Nt)
+    // spikes above 1 (up to ~2e10), the rhoR update -rhoV0*(F - F0) is driven
+    // hugely negative, and H = sqrt(negative) = NaN, after which tau, Nt and F
+    // are NaN to the end of the window -- which is how findtrange's widening
+    // window killed every beta/H* <= 3 run while beta/H* >= 4 (windows no
+    // deeper than -12, cubic error ~1e-9 relative) survived. Recentred moments
+    // only ever see tau DIFFERENCES, so they are immune to the offset at any
+    // window depth.
+    double S0 = 0., S1 = 0., S2 = 0., S3 = 0.; int jlast = 0; bool Fdead = false;
+    
+    for (int jt = 0; jt < jtmax; jt++) {
+        tmp[0] = t;
+        tmp[1] = F;
+        Ft.push_back(tmp);
+        tmp[1] = H;
+        Ht.push_back(tmp);
+        tmp[1] = a;
+        at.push_back(tmp);
+        tmp[1] = tau;
+        taut.push_back(tmp);
+
+        ttau.emplace_back(tmp.rbegin(), tmp.rend());
+        
+        tmp[1] = rhoR;
+        rhoRt.push_back(tmp);
+        tmp[1] = rhoV0*F;
+        rhoVt.push_back(tmp);
+        
+        // compute the Hubble rate, scale factor and conformal time. The
+        // increment dtau is kept as its own small number: the recentring below
+        // must use it directly, never a difference of the stored (possibly
+        // huge) tau values.
+        H = sqrt(8.0*PI*(rhoV0*F + rhoR)/3.0);
+        a += H*a*dt;
+        double dtau = dt/a;
+        tau += dtau;
+        
+        if (a*H > kmax) {
+            kmax = a*H;
+            tkmax = t;
+        }
+        
+        // update the false vacuum fraction: (tau - tau_j)^3 accumulated as
+        // RECENTRED moments, still O(1) per step. Exact algebra: shifting the
+        // centre from tau_old to tau_old + dtau maps
+        //   S_k -> sum_m C(k,m) dtau^{k-m} S_m ,
+        // evaluated highest order first so every update uses the old values.
+        // The row pushed at the top of this iteration carries the PRE-update
+        // tau, so its bubble sits at distance dtau from the new centre.
+        F0 = F;
+        if (!Fdead) {
+            S3 += dtau * (3.0 * S2 + dtau * (3.0 * S1 + dtau * S0));
+            S2 += dtau * (2.0 * S1 + dtau * S0);
+            S1 += dtau * S0;
+            while (jlast < (int)taut.size()) {
+                double gj = Gamma(taut[jlast][0]) * pow(at[jlast][1], 3.0);
+                S0 += gj;
+                S1 += gj * dtau;
+                S2 += gj * dtau * dtau;
+                S3 += gj * dtau * dtau * dtau;
+                jlast++;
+            }
+            Nt = 4.0 * PI / 3.0 * dt * S3;
+            if (!std::isfinite(Nt)) { Fdead = true; F = 0.0; }
+            else {
+                if (Nt > 700.) { Fdead = true; }
+                F = exp(-Nt);
+            }
+        }
+        else { F = 0.; }
+        
+        // update the radiation energy density
+        rhoR += -rhoV0*(F-F0) - 4.0*H*rhoR*dt;
+        
+        t += dt;
+    }
+    
+    tmp[0] = kmax;
+    tmp[1] = tkmax;
+    
+    return tmp;
+}
+
+// computation in the Newtonian gauge, with the correction to the bubble radius only
+void rhoevolutionNG_new(vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi, vector<vector<double> >& deltaP_out, vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ, std::vector<std::vector<double>>* histout, std::vector<std::vector<double>>* histin) {
+
+    const double dt = at[1][0] - at[0][0];
+    double rhoV0 = rhoVt[0][1];
+    const double rhoVcut = 1e-10 * rhoV0; // once the false vacuum is numerically gone, nucleation and collision bookkeeping switch off
+
+    double t = Ht[0][0];
+    vector<double> tmp(2);
+    vector<double> tmpFnotj(2); //[F, dF]
+    tmp[0] = t;
+    tmp[1] = 1.0;
+    F.push_back(tmp);
+
+    tmp[1] = 0.0;
+    deltaN.push_back(tmp);
+    phiN.push_back(tmp);
+    psiN.push_back(tmp);
+    vN.push_back(tmp);
+    R.push_back(tmp);
+    Boundary.push_back(tmp);
+
+    Pi.push_back(tmp);
+    Lapl_Pi.push_back(tmp);
+    deltaP_out.push_back(tmp);
+
+
+    deltaC.push_back(tmp);
+
+
+    double deltarhoV = 0.0, deltarhoR = 0.0, deltarho = 0.0, deltaP = 0.0, Phi = 0.0, Psi = 0.0, Pi_s = 0.0, LaplPi = 0.0;
+    double v_temp, Pi_temp, LaplPi_temp;
+    double deltarho_C = 0; // delta in comoving gauge, computed with new method
+    double Pi_s_full = 0., LaplPi_full = 0., rho_w = 0., siggam_v, A_in, R_nw;
+    double q_dyn = 0.; // dynamical total momentum potential (rho+p)V
+    double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    double dR, R_n, dA;
+    int Nbubbles; // in case we nucleate >1 bubble at a single timestep
+    vector<double> tauj, dj, rj;
+    vector<int> jtn; // iterators for nucleation times
+    vector<double> Sfrag(J, 0.); // collision-weighted fragment sum per bubble (fragments share the per-step decay factor)
+    vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt - dFnotj[jb][F^{\neq j}, dF^{\neq j}]
+
+    // initialize this guy manually, bc the loop starts at jt = 1 (not jt = 0)
+    tmpFnotj[0] = 1;
+    tmpFnotj[1] = 0.;
+    for (int j = 0; j < J; j++) {
+        dFnotj[j].reserve(at.size());
+        dFnotj[j].emplace_back(tmpFnotj);
+    }
+
+
+    //ofstream outfile, outfileBub;
+    //outfile.open("boundary_full_5.000_gammaperbeta_0.000_13.dat");
+   // outfileBub.open("bubbles_5.000_gammaperbeta_0.000_13.dat");
+
+    int jb = 0;
+    size_t hist_ptr = 0;
+    // precompute per-history-bubble sphere-entry timestep for THIS k (histin replay path).
+    // history stores {eta_nuc, d}: the physical nucleation conformal time (L-independent) and distance.
+    // the sphere-entry time is DERIVED per L: eta_entry = eta_nuc + max(0, d - 1/k).
+    std::vector<int> jt_entry_hist, hist_order;
+    if (histin != nullptr) {
+        const int Nh = (int)histin->size();
+        const int jt_never = (int)at.size(); // sentinel: bubble never enters the sphere within the grid
+        const double tau_end = taut[at.size() - 1][1];
+        jt_entry_hist.assign(Nh, jt_never);
+        for (int i = 0; i < Nh; i++) {
+            double eta_entry = (*histin)[i][0] + max(0., (*histin)[i][1] - 1. / k);
+            if (eta_entry <= tau_end) { jt_entry_hist[i] = finditerG(eta_entry, taut); }
+        }
+        hist_order.resize(Nh);
+        for (int i = 0; i < Nh; i++) { hist_order[i] = i; }
+        std::stable_sort(hist_order.begin(), hist_order.end(), [&](int a2, int b2) { return jt_entry_hist[a2] < jt_entry_hist[b2]; });
+    }
+    for (int jt = 1; jt < at.size(); jt++) { // changed starting point from 0 to 1, because vector size mismatch and 2 values for the 0th element otherwise
+        t = taut[jt][0];
+        tau = taut[jt][1];
+        H = Ht[jt][1];
+        a = at[jt][1];
+
+        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
+        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        // (rho + P)v
+        v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+        v += vJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+
+        //cout << t << "   " << jb << endl;
+
+        // background quantities
+        rhoVb = rhoVt[jt][1];
+        rhoRb = rhoRt[jt][1];
+        rho = rhoRb + rhoVb;
+        P = rhoRb / 3.0 - rhoVb;
+
+        // compute \dot F_k^{\neq j}(t) * dt
+        if (jb == 0) {
+            tmpFnotj[0] = 1;
+            tmpFnotj[1] = 0.;
+            for (int j = 0; j < J; j++) {
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+        else if (rhoVt[jt][1] <= rhoVcut) { // false vacuum gone: F frozen, dF = 0, no rows stored
+        }
+        else {
+            for (int j = 0; j < J; j++) {
+                Fnotj0 = dFnotj[j].back()[0];
+                tmpFnotj[0] = 1;
+                for (int i = 0; i < jb; i++) { // compute F^{\neq j} sourced by bubbles in the simulation
+                    if (i != j) {
+                        tmpFnotj[0] *= 1. - Vfrac(rj[i], dj[i], k);
+                    }
+                }
+                tmpFnotj[0] *= FW[jt][1]; // include the influence of late bubbles
+                tmpFnotj[1] = tmpFnotj[0] - Fnotj0; //dF
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+
+        // evolve the collision-weighted fragment sums
+        for (int j = 0; j < jb; j++) {
+            dR = taut[jt][1] - taut[jt - 1][1];
+            R_n = taut[jt][1] - taut[jtn[j]][1];
+            Sfrag[j] -= dR * (Sfrag[j] / R_n) * (2. + 3. * R_n * at[jt][1] * Ht[jt][1]);
+            if (rhoVt[jt][1] > rhoVcut) { Sfrag[j] += dFnotj[j][jt][1] * gamma_w_vec[jtn[j]][jt - jtn[j]]; }
+        }
+
+        //cout << "boundary start\n";
+
+        // compute the boundary term - we can do it now cause bubble nucleating at jt wouldn't influence it anyway
+        for (int j = 0; j < jb; j++) {
+            dA = dArea(rj[j], dj[j], k);
+            //cout << "dA = " <<  dA << endl;
+            if (dA != 0.) {
+                // compute the average sigma*gamma[j]
+                boundary_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+                // and multiply it properly to get the boundary term
+                boundary_temp *= dA * pow(a, -2.0);
+                //cout << "boundary = " << boundary_temp << endl;
+            }
+            else {
+                boundary_temp = 0;
+            }
+            boundary += boundary_temp;
+        }
+
+        //cout << "boundary end\n";
+
+        //outfile << t << "   " << boundary;
+
+        //cout << "Anisotropic stress start\n";
+
+        // compute Pi and Lapl_Pi
+        for (int j = 0; j < jb; j++) {
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            if (dj[j] <= 1.0 / k - R_n) { // bubble fully inside the patch
+                // compute the average sigma*gamma[j]
+                Pi_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+                // and multiply it properly to get the anisotropic stress
+                Pi_temp *= pow(R_n, 4.0) * pow(k, 3.0) * pow(a, -1.0) / 5.;
+                LaplPi_temp = 0.;
+            }
+            else if (dj[j] < R_n - 1.0 / k) { // bubble fully enclosing the patch
+                Pi_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+                LaplPi_temp = Pi_temp;
+                Pi_temp *= (5. * pow(R_n, 2.0) - 3. * pow(k, -2.0) - 5 * pow(dj[j], 2.0)) / (10. * R_n * a);
+                LaplPi_temp *= -3.0 * pow(a * R_n, -1.0);
+            }
+            else if (dj[j] >= abs(1.0 / k - R_n) && dj[j] <= R_n + 1.0 / k) { // bubble crossing the surface of the patch
+                Pi_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+                LaplPi_temp = Pi_temp;
+                Pi_temp *= (pow(dj[j], 3.0) + 5. * pow(1./k - R_n, 3.0) + 3. * pow(dj[j], 2.0) * (1./k + R_n) - dj[j] * (9. * pow(k, -2.0) - 12. * R_n / k - pow(R_n, 2.0))) * pow(1. / k + R_n - dj[j], 3.0) * pow(k, 3.0) / (160. * a * dj[j] * R_n);
+                LaplPi_temp *= 3. * pow(k, 3.0) * (4. * pow(1./k - dj[j], 2.0) * pow(k, -2.0) - pow(pow(k, -2.0) + pow(R_n, 2.0) - pow(dj[j], 2.0), 2.0)) / (16. * a * R_n * dj[j]);
+            }
+            else { // bubble fully outside the patch, should always be false
+                Pi_temp = 0.;
+                LaplPi_temp = 0.;
+                ; // outside the patch: no contribution
+            }
+            //cout << "Pi_temp = " << Pi_temp << ", LaplPi_temp = " << LaplPi_temp << endl;
+            Pi_s += Pi_temp;
+            LaplPi += LaplPi_temp;
+        }
+
+        //cout << "Anisotropic stress end\n";
+
+        // compute v
+        rho_w = 0.;
+        for (int j = 0; j < jb; j++) {
+            v_temp = ((jt - jtn[j]) < (int)gamma_w_vec[jtn[j]].size() && jt < (int)dFnotj[j].size() ? dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]] : 0.) - Sfrag[j];
+            siggam_v = v_temp; // collision-averaged sigma*gamma of bubble j (code units, ~ a*sigma*gamma)
+            v_temp *= -Vfrac(rj[j], dj[j], k) * pow(a, -1.0); // corrected power of a
+            v += v_temp;
+
+            // wall energy density inside the patch: sigma*gamma * (wall area inside) / (a^2 * V_k)
+            R_nw = rj[j] + max(0., dj[j] - 1. / k);
+            if (R_nw > 0.) {
+                if (dj[j] + R_nw <= 1. / k) { A_in = 4. * PI * R_nw * R_nw; }
+                else if (dj[j] >= 1. / k + R_nw || R_nw >= dj[j] + 1. / k) { A_in = 0.; }
+                else { A_in = PI * R_nw * (pow(1. / k, 2.0) - pow(dj[j] - R_nw, 2.0)) / dj[j]; }
+            }
+            else { A_in = 0.; }
+            rho_w += siggam_v * A_in / (a * a) / (4. * PI / (3. * k * k * k));
+        }
+
+        // --- bubble insertion: from a fixed history (histin) or by random sampling ---
+        // add_bubble: used ONLY by the random-sampling paths (histout / normal). It inserts a
+        // freshly nucleated/entering bubble at the current timestep jt and, if recording, stores
+        // the L-INDEPENDENT physical nucleation time eta_nuc = taut[jt] - max(0, d - 1/k).
+        auto add_bubble = [&](double dval) {
+            tauj.push_back(taut[jt][1]);
+            dj.push_back(dval);
+            rj.push_back(0.0);
+            if (dj[jb] <= 1. / k) { // inside
+                jtn.push_back(jt);
+            }
+            else { // outside
+                jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                if (jtn[jb] == jt) { jtn[jb] -= 1; }
+                vector<double> gc0 = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                Sfrag[jb] = 0.;
+                for (int jc = 0; jc < (int)gc0.size(); jc++) { Sfrag[jb] += dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc]; }
+            }
+            if (histout != nullptr) {
+                double eta_nuc = taut[jt][1] - max(0., dval - 1. / k); // physical nucleation conformal time (L-independent)
+                histout->push_back(std::vector<double>{ eta_nuc, dval });
+            }
+            jb++;
+        };
+        if (histin != nullptr) {
+            // replay the fixed history: for each stored bubble (eta_nuc, d), sphere-entry into radius
+            // 1/k happens at eta_entry = eta_nuc + max(0, d - 1/k); insert it at the derived timestep.
+            // jtn is the PHYSICAL nucleation index (NEVER recomputed from the new L); rj carries the
+            // sub-timestep offset so R_n = rj + max(0,d-1/k) = radius(taut[jt], eta_nuc) at insertion.
+            while (hist_ptr < hist_order.size() && jt_entry_hist[hist_order[hist_ptr]] <= jt && jb < J) {
+                const int hi = hist_order[hist_ptr];
+                const double eta_nuc = (*histin)[hi][0];
+                const double dval = (*histin)[hi][1];
+                const double off = max(0., dval - 1. / k); // outside-offset for THIS sphere
+                const int jtn_val = finditerG(eta_nuc, taut); // physical nucleation index (L-independent)
+                tauj.push_back(eta_nuc);
+                dj.push_back(dval);
+                rj.push_back((taut[jt][1] - eta_nuc) - off); // R_n = rj + off = taut[jt] - eta_nuc (sub-timestep exact)
+                jtn.push_back(jtn_val);
+                Sfrag[jb] = 0.;
+                const int gsz = (int)gamma_w_vec[jtn_val].size();
+                const int dfsz = (int)dFnotj[jb].size(); // dFnotj (the F^{neq j} history) freezes at the end of the transition
+                if (gsz > 0 && jt > jtn_val) { // collision fragments only exist over the tabulated wall window
+                    int jtcap = (jt - jtn_val > gsz - 1) ? (jtn_val + gsz - 1) : jt;
+                    if (jtcap > dfsz - 1) { jtcap = dfsz - 1; } // clamp to where dFnotj exists (late entries lie past the frozen tail)
+                    if (jtcap > jtn_val) {
+                        vector<double> gc0 = gamma_c_at_t(jtcap, jtn_val, taut, at, Ht, gamma_w_vec);
+                        for (int jc = 0; jc < (int)gc0.size(); jc++) {
+                            const int idx = jc + jtn_val + 1;
+                            if (idx < dfsz) { Sfrag[jb] += dFnotj[jb][idx][1] * gc0[jc]; }
+                        }
+                    }
+                }
+                jb++;
+                hist_ptr++;
+            }
+        }
+        else if (rhoVt[jt][1] > rhoVcut && jb < J && dt * (N[jt][2] + N[jt - 1][2]) / 2.0 < 0.1) {
+            if (dt * (N[jt][2] + N[jt - 1][2]) / 2.0 > randomreal(0.0, 1.0, mt)) {
+                add_bubble(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt]));
+            }
+        }
+        else if (rhoVt[jt][1] > rhoVcut && jb < J) {
+            poisson_distribution<int> poisson(dt * (N[jt][2] + N[jt - 1][2]) / 2.0);
+            Nbubbles = poisson(mt);
+            for (int j = 0; j < Nbubbles; j++) {
+                if (jb < J) { add_bubble(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt])); }
+            }
+        }
+
+        // scenario A: anisotropic stress of the full wall population kept active
+        Pi_s_full = Pi_s;
+        LaplPi_full = LaplPi;
+
+        // compute the false vacuum fraction
+        FS = 1.0;
+        for (int j = 0; j < jb; j++) {
+            // rj[j] += sqrt(abs(1.0 + 2. * Psi + 2. * Phi)) * dt / a; // this is the part which simply breaks down when Phi or Psi gets too large. There is nothing we can do about that, it just can happen, although it shouldn't modify the tails of delta_C distribution
+            // rj[j] += (1.0 + Phi + Psi) * dt / a;
+            rj[j] += dt / a;
+            FS *= 1.0 - Vfrac(rj[j], dj[j], k);
+        }
+        rhoV = rhoV0 * FS * FW[jt][1];
+
+        deltarhoV0 = deltarhoV; // in previous timestep
+        deltarhoV = rhoV - rhoVb;
+
+        // scenario A: total momentum evolved dynamically by the Euler equation of the wall gas
+        dPsi = dt * (-H * Phi - 4 * PI * a * q_dyn);
+
+        deltarhoR += -(deltarhoV - deltarhoV0) + 3.0 * (rho + P) * dPsi + (boundary - 3 * H * (deltarho + deltaP)) * dt;
+
+        q_dyn += dt * (-4.0 * H * q_dyn - ((rho + P) * Phi + deltaP + (2. / 3.) * LaplPi) / a);
+
+        Psi += dPsi;
+
+        Phi = Psi - 8 * PI * a * a * Pi_s;
+
+        // delta_C in a smart way incorporating the anisotropic stress
+        deltarho_C += (boundary + 2. * H * LaplPi - 3. * H * deltarho_C) * dt;
+
+        if (abs(Phi + Psi) >= 1) {
+            //cout << "t = " << t << ", Phi = " << Phi << ", Psi = " << Psi << ", DeltaC = " << deltarho_C << endl;
+        }
+
+        deltarho = deltarhoR + deltarhoV;
+        deltaP = deltarhoR / 3.0 - deltarhoV;
+
+
+        tmp[0] = t;
+        tmp[1] = rhoV / rhoV0;
+        F.push_back(tmp);
+
+        //outfile << "   " << rhoV / rhoV0 << endl;
+
+        tmp[1] = deltarho / rho;
+        deltaN.push_back(tmp);
+
+        tmp[1] = Phi;
+        phiN.push_back(tmp);
+
+        tmp[1] = Psi;
+        psiN.push_back(tmp);
+
+        tmp[1] = q_dyn;
+        vN.push_back(tmp);
+
+        tmp[1] = Psi - a * H * q_dyn / (rho + P); // comoving curvature with the dynamical momentum
+        R.push_back(tmp);
+
+        tmp[1] = boundary;
+        Boundary.push_back(tmp);
+
+
+        tmp[1] = Pi_s_full;
+        Pi.push_back(tmp);
+
+        tmp[1] = LaplPi_full;
+        Lapl_Pi.push_back(tmp);
+
+        // deltaP = deltarhoR/3 - deltarhoV, the pressure-perturbation term of the q_dyn
+        // Euler update a few lines above. Stored as the END-OF-STEP value at time t, which
+        // is exactly the deltaP the NEXT timestep's q_dyn update consumes -- the same
+        // staging as the Phi/Psi columns. Purely an output: nothing reads it back.
+        tmp[1] = deltaP;
+        deltaP_out.push_back(tmp);
+
+
+        tmp[1] = deltarho_C / rho;
+        deltaC.push_back(tmp);
+
+    }
+    //outfile.close();
+    //outfileBub.close();
+}
+
+#if 0 // dead evolution variants disabled after the gamma-table flattening
+
+// computation in the Newtonian gauge, no metric corrections included
+void rhoevolutionNG_new0(vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi, vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ) {
+
+    const double dt = at[1][0] - at[0][0];
+    double rhoV0 = rhoVt[0][1];
+
+    double t = Ht[0][0];
+    vector<double> tmp(2);
+    vector<double> tmpFnotj(2); //[F, dF]
+    tmp[0] = t;
+    tmp[1] = 1.0;
+    F.push_back(tmp);
+
+    tmp[1] = 0.0;
+    deltaN.push_back(tmp);
+    phiN.push_back(tmp);
+    psiN.push_back(tmp);
+    vN.push_back(tmp);
+    R.push_back(tmp);
+    Boundary.push_back(tmp);
+
+    Pi.push_back(tmp);
+    Lapl_Pi.push_back(tmp);
+
+
+    deltaC.push_back(tmp);
+
+
+    double deltarhoV = 0.0, deltarhoR = 0.0, deltarho = 0.0, deltaP = 0.0, Phi = 0.0, Psi = 0.0, Pi_s = 0.0, LaplPi = 0.0;
+    double v_temp, Pi_temp, LaplPi_temp;
+    double deltarho_C = 0; // delta in comoving gauge, computed with new method
+    double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    double dR, R_n, dA;
+    int Nbubbles; // in case we nucleate >1 bubble at a single timestep
+    vector<double> tauj, dj, rj;
+    vector<int> jtn; // iterators for nucleation times
+    vector<vector<double> > gamma_w_c(J); // we store Lorentz factor for all possible collision times, for all J bubbles we simulate - gamma[jb][jc][gamma(t, tc(jc), tn(jtn(jb))]
+    // we iterate jc s.t jc = 0 corresponds to t = tn(jtn) + dt (first possible collision time for bubble nucleated at tn)
+    vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt - dFnotj[jb][F^{\neq j}, dF^{\neq j}]
+
+    // initialize this guy manually, bc the loop starts at jt = 1 (not jt = 0)
+    tmpFnotj[0] = 1;
+    tmpFnotj[1] = 0.;
+    for (int j = 0; j < J; j++) {
+        dFnotj[j].reserve(at.size());
+        dFnotj[j].emplace_back(tmpFnotj);
+    }
+
+
+    //ofstream outfile, outfileBub;
+    //outfile.open("boundary_full_5.000_gammaperbeta_0.000_13.dat");
+   // outfileBub.open("bubbles_5.000_gammaperbeta_0.000_13.dat");
+
+    int jb = 0;
+    for (int jt = 1; jt < at.size(); jt++) { // changed starting point from 0 to 1, because vector size mismatch and 2 values for the 0th element otherwise
+        t = taut[jt][0];
+        tau = taut[jt][1];
+        H = Ht[jt][1];
+        a = at[jt][1];
+
+        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
+        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        // (rho + P)v
+        v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+        v += vJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+
+        //cout << t << "   " << jb << endl;
+
+        // background quantities
+        rhoVb = rhoVt[jt][1];
+        rhoRb = rhoRt[jt][1];
+        rho = rhoRb + rhoVb;
+        P = rhoRb / 3.0 - rhoVb;
+
+        // compute \dot F_k^{\neq j}(t) * dt
+        if (jb == 0) {
+            tmpFnotj[0] = 1;
+            tmpFnotj[1] = 0.;
+            for (int j = 0; j < J; j++) {
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+        else {
+            for (int j = 0; j < J; j++) {
+                Fnotj0 = dFnotj[j].back()[0];
+                tmpFnotj[0] = 1;
+                for (int i = 0; i < jb; i++) { // compute F^{\neq j} sourced by bubbles in the simulation
+                    if (i != j) {
+                        tmpFnotj[0] *= 1. - Vfrac(rj[i], dj[i], k);
+                    }
+                }
+                tmpFnotj[0] *= FW[jt][1]; // include the influence of late bubbles
+                tmpFnotj[1] = tmpFnotj[0] - Fnotj0; //dF
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+
+        // compute the gamma factor for all the bubbles nucleated before jt
+        for (int j = 0; j < jb; j++) {
+            dR = taut[jt][1] - taut[jt - 1][1]; // we change dt to dR, solving for gamma(t(R))
+            R_n = taut[jt][1] - taut[jtn[j]][1]; // radius of bubble nucleated at t_n at the 0th order in perturbations
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) { // evolve the Lorentz factor for the walls that has collided before jt
+                gamma_w_c[j][jc] -= dR * (gamma_w_c[j][jc] / R_n) * (2. + 3. * R_n * at[jt][1] * Ht[jt][1]);
+            }
+            gamma_w_c[j].emplace_back(gamma_w_vec[jtn[j]][jt - jtn[j]]); // walls colliding precisely at jt
+        }
+
+        //cout << "boundary start\n";
+
+        // compute the boundary term - we can do it now cause bubble nucleating at jt wouldn't influence it anyway
+        for (int j = 0; j < jb; j++) {
+            dA = dArea(rj[j], dj[j], k);
+            //cout << "dA = " <<  dA << endl;
+            if (dA != 0.) {
+                // compute the average sigma*gamma[j]
+                boundary_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                //cout << "boundary = " << boundary_temp << endl;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    boundary_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                // and multiply it properly to get the boundary term
+                boundary_temp *= dA * pow(a, -2.0);
+                //cout << "boundary = " << boundary_temp << endl;
+            }
+            else {
+                boundary_temp = 0;
+            }
+            boundary += boundary_temp;
+        }
+
+        //cout << "boundary end\n";
+
+        //outfile << t << "   " << boundary;
+
+        //cout << "Anisotropic stress start\n";
+
+        // compute Pi and Lapl_Pi
+        for (int j = 0; j < jb; j++) {
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            if (dj[j] <= 1.0 / k - R_n) { // bubble fully inside the patch
+                // compute the average sigma*gamma[j]
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                // and multiply it properly to get the anisotropic stress
+                Pi_temp *= pow(R_n, 4.0) * pow(k, 3.0) * pow(a, -1.0) / 5.;
+                LaplPi_temp = 0.;
+            }
+            else if (dj[j] < R_n - 1.0 / k) { // bubble fully enclosing the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (5. * pow(R_n, 2.0) - 3. * pow(k, -2.0) - 5 * pow(dj[j], 2.0)) / (10. * R_n * a);
+                LaplPi_temp *= -3.0 * pow(a * R_n, -1.0);
+            }
+            else if (dj[j] >= abs(1.0 / k - R_n) && dj[j] <= R_n + 1.0 / k) { // bubble crossing the surface of the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (pow(dj[j], 3.0) + 5. * pow(1. / k - R_n, 3.0) + 3. * pow(dj[j], 2.0) * (1. / k + R_n) - dj[j] * (9. * pow(k, -2.0) - 12. * R_n / k - pow(R_n, 2.0))) * pow(1. / k + R_n - dj[j], 3.0) * pow(k, 3.0) / (160. * a * dj[j] * R_n);
+                LaplPi_temp *= 3. * pow(k, 3.0) * (4. * pow(1. / k - dj[j], 2.0) * pow(k, -2.0) - pow(pow(k, -2.0) + pow(R_n, 2.0) - pow(dj[j], 2.0), 2.0)) / (16. * a * R_n * dj[j]);
+            }
+            else { // bubble fully outside the patch, should always be false
+                Pi_temp = 0.;
+                LaplPi_temp = 0.;
+                cout << "rj[j] = " << rj[j] << ", R_n = " << R_n << ", dj[j] = " << dj[j] << ", k^-1 = " << 1. / k << endl;
+            }
+            //cout << "Pi_temp = " << Pi_temp << ", LaplPi_temp = " << LaplPi_temp << endl;
+            Pi_s += Pi_temp;
+            LaplPi += LaplPi_temp;
+        }
+
+        //cout << "Anisotropic stress end\n";
+
+        // compute v 
+        for (int j = 0; j < jb; j++) {
+            v_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+            //cout << "boundary = " << boundary_temp << endl;
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                v_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+            }
+            v_temp *= -Vfrac(rj[j], dj[j], k) / a;
+            v += v_temp;
+        }
+
+        // try to generate a bubble
+        if (jb < J && dt * (N[jt][2] + N[jt - 1][2]) / 2.0 < 0.1) { // simple method should be accurate when probability of nucleating more than 1 bubble at the single timestep is sufficiently low
+            // if (jb < J && dt * N[jt][2] < 0.1) { // simple method should be accurate when probability of nucleating more than 1 bubble at the single timestep is sufficiently low
+            if (dt * (N[jt][2] + N[jt - 1][2]) / 2.0 > randomreal(0.0, 1.0, mt)) {
+                // if (dt * N[jt][2] > randomreal(0.0, 1.0, mt)) {
+                    //cout << "Nucleating bubble\n";
+                tauj.push_back(taut[jt][1]);
+                dj.push_back(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt]));
+                rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                    jtn.push_back(jt);
+                }
+                else { // bubble nucleated outside - in the approximation where perturbations does not influence its nucleation and growth before entering the patch
+                    jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                    if (jtn[jb] == jt) { // if finditerG() screws things up
+                        jtn[jb] -= 1;
+                    }
+                    gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                    gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                }
+                //outfileBub << jt << "   " << dj[jb] << endl;
+
+                jb++;
+            }
+        }
+
+        else if (jb < J) { // if dN is too large, we may nucleate more than 1 bubble
+            poisson_distribution<int> poisson(dt * (N[jt][2] + N[jt - 1][2]) / 2.0);
+            // poisson_distribution<int> poisson(dt* N[jt][2]);
+            Nbubbles = poisson(mt);
+            for (int j = 0; j < Nbubbles; j++) {
+                if (jb < J) { // have to keep it like that for now
+                    //cout << "Nucleating bubble\n";
+                    tauj.push_back(taut[jt][1]);
+                    dj.push_back(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt]));
+                    rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                    if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                        jtn.push_back(jt);
+                    }
+                    else { // bubble nucleated outside - in the approximation where perturbations does not influence its nucleation and growth before entering the patch
+                        jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                        if (jtn[jb] == jt) { // if finditerG() screws things up
+                            jtn[jb] -= 1;
+                        }
+                        gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                        gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                    }
+                    //outfileBub << jt << "   " << dj[jb] << endl;
+
+                    jb++;
+                }
+            }
+        }
+
+        // compute the false vacuum fraction
+        FS = 1.0;
+        for (int j = 0; j < jb; j++) {
+            rj[j] += dt / a; // this is the part which simply breaks down when Phi or Psi gets too large. There is nothing we can do about that, it just can happen, although it shouldn't modify the tails of delta_C distribution
+            // rj[j] += (1.0 + Phi + Psi) * dt / a;
+            FS *= 1.0 - Vfrac(rj[j], dj[j], k);
+        }
+        rhoV = rhoV0 * FS * FW[jt][1];
+
+        deltarhoV0 = deltarhoV; // in previous timestep
+        deltarhoV = rhoV - rhoVb;
+
+        // full system in NG
+        dPsi = dt * (-H * Phi - 4 * PI * a * v);
+
+        deltarhoR += -(deltarhoV - deltarhoV0) + 3.0 * (rho + P) * dPsi + (boundary - 3 * H * (deltarho + deltaP)) * dt;
+        Psi += dPsi;
+
+        Phi = Psi - 8 * PI * a * a * Pi_s;
+
+        // delta_C in a smart way incorporating the anisotropic stress
+        deltarho_C += (boundary + 2. * H * LaplPi - 3. * H * deltarho_C) * dt;
+
+        if (abs(Phi + Psi) >= 1) {
+            //cout << "t = " << t << ", Phi = " << Phi << ", Psi = " << Psi << ", DeltaC = " << deltarho_C << endl;
+        }
+
+        deltarho = deltarhoR + deltarhoV;
+        deltaP = deltarhoR / 3.0 - deltarhoV;
+
+
+        tmp[0] = t;
+        tmp[1] = rhoV / rhoV0;
+        F.push_back(tmp);
+
+        //outfile << "   " << rhoV / rhoV0 << endl;
+
+        tmp[1] = deltarho / rho;
+        deltaN.push_back(tmp);
+
+        tmp[1] = Phi;
+        phiN.push_back(tmp);
+
+        tmp[1] = Psi;
+        psiN.push_back(tmp);
+
+        tmp[1] = v;
+        vN.push_back(tmp);
+
+        tmp[1] = Psi - a * H * v / (rho + P);
+        R.push_back(tmp);
+
+        tmp[1] = boundary;
+        Boundary.push_back(tmp);
+
+
+        tmp[1] = Pi_s;
+        Pi.push_back(tmp);
+
+        tmp[1] = LaplPi;
+        Lapl_Pi.push_back(tmp);
+
+
+        tmp[1] = deltarho_C / rho;
+        deltaC.push_back(tmp);
+
+    }
+    //outfile.close();
+    //outfileBub.close();
+}
+
+// corrections to the expected number of bubbles - equal values of perturbations inside and outside
+void rhoevolutionNG_new1(function<double(double)> Gamma, vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi, vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ, vector<vector<double> >& dNdttab) {
+
+    const double dt = at[1][0] - at[0][0];
+    double rhoV0 = rhoVt[0][1];
+
+    double t = Ht[0][0];
+    vector<double> tmp(2);
+    vector<double> tmpbig(3);
+    vector<double> tmpFnotj(2); //[F, dF]
+    tmp[0] = t;
+    tmp[1] = 1.0;
+    F.push_back(tmp);
+
+    tmp[1] = 0.0;
+    deltaN.push_back(tmp);
+    phiN.push_back(tmp);
+    psiN.push_back(tmp);
+    vN.push_back(tmp);
+    R.push_back(tmp);
+    Boundary.push_back(tmp);
+
+    Pi.push_back(tmp);
+    Lapl_Pi.push_back(tmp);
+
+    dNdttab.push_back(tmp);
+
+
+    deltaC.push_back(tmp);
+
+    
+    double deltarhoV = 0.0, deltarhoR = 0.0, deltarho = 0.0, deltaP = 0.0, Phi = 0.0, Psi = 0.0, Pi_s = 0.0, LaplPi = 0.0;
+    double v_temp, Pi_temp, LaplPi_temp;
+    double deltarho_C = 0; // delta in comoving gauge, computed with new method
+    double rad_at_t; //  used to find the time at which bubble nucleates outside the patch
+    double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    double dR, R_n, dA;
+    int Nbubbles; // in case we nucleate >1 bubble at a single timestep
+    double dNdt, R_out; // variables defined for the purpose of computing dN/dt with perturbations
+    double jtn_0; // defined for the purpose of computing nucleation time including perturbations
+    vector<double> tauj, dj, rj;
+    vector<int> jtn; // iterators for nucleation times
+    vector<vector<double> > gamma_w_c(J); // we store Lorentz factor for all possible collision times, for all J bubbles we simulate - gamma[jb][jc][gamma(t, tc(jc), tn(jtn(jb))]
+    // we iterate jc s.t jc = 0 corresponds to t = tn(jtn) + dt (first possible collision time for bubble nucleated at tn)
+    vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt
+
+    // initialize this guy manually, bc the loop starts at jt = 1 (not jt = 0)
+    tmpFnotj[0] = 1;
+    tmpFnotj[1] = 0.;
+    for (int j = 0; j < J; j++) {
+        dFnotj[j].reserve(at.size());
+        dFnotj[j].emplace_back(tmpFnotj);
+    }
+
+
+    //ofstream outfile, outfileBub;
+    //outfile.open("boundary_full_5.000_gammaperbeta_0.000_13.dat");
+   // outfileBub.open("bubbles_5.000_gammaperbeta_0.000_13.dat");
+
+    int jb = 0;
+    for (int jt = 1; jt < at.size(); jt++) { // changed starting point from 0 to 1, because vector size mismatch and 2 values for the 0th element otherwise
+        t = taut[jt][0];
+        tau = taut[jt][1];
+        H = Ht[jt][1];
+        a = at[jt][1];
+
+        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
+        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles
+        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        // (rho + P)v
+        v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+        v += vJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        //cout << t << "   " << jb << endl;
+
+        // background quantities
+        rhoVb = rhoVt[jt][1];
+        rhoRb = rhoRt[jt][1];
+        rho = rhoRb + rhoVb;
+        P = rhoRb / 3.0 - rhoVb;
+
+        // compute \dot F_k^{\neq j}(t) * dt - worth checking if it's OK
+        if (jb == 0) {
+            tmpFnotj[0] = 1;
+            tmpFnotj[1] = 0.;
+            for (int j = 0; j < J; j++) {
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+        else {
+            for (int j = 0; j < J; j++) {
+                Fnotj0 = dFnotj[j].back()[0];
+                tmpFnotj[0] = 1;
+                for (int i = 0; i < jb; i++) { // compute F^{\neq j} sourced by bubbles in the simulation
+                    if (i != j) {
+                        tmpFnotj[0] *= 1. - Vfrac(rj[i], dj[i], k);
+                    }
+                }
+                tmpFnotj[0] *= FW[jt][1]; // include the influence of late bubbles
+                tmpFnotj[1] = tmpFnotj[0] - Fnotj0; //dF
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+
+        //cout << "gamma computation\n";
+
+        // compute the gamma factor for all the bubbles nucleated before jt
+        for (int j = 0; j < jb; j++) {
+            dR = taut[jt][1] - taut[jt - 1][1]; // we change dt to dR, solving for gamma(t(R))
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) { // evolve the Lorentz factor for the walls that has collided before jt
+                gamma_w_c[j][jc] -= dR * (gamma_w_c[j][jc] / R_n) * (2. + 3. * R_n * at[jt][1] * Ht[jt][1]);
+            }
+            gamma_w_c[j].emplace_back(gamma_w_vec[jtn[j]][jt - jtn[j]]); // walls colliding precisely at jt
+        }
+        //cout << "gamma computation end\n";
+
+        //cout << "boundary start\n";
+
+        // compute the boundary term - we can do it now cause bubble nucleating at jt wouldn't influence it anyway
+        for (int j = 0; j < jb; j++) {
+            dA = dArea(rj[j], dj[j], k);
+            //cout << "dA = " <<  dA << endl;
+            if (dA != 0.) {
+                boundary_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                //cout << "boundary = " << boundary_temp << endl;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    boundary_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                boundary_temp *= dA * pow(a, -2.0);
+                //cout << "boundary = " << boundary_temp << endl;
+            }
+            else {
+                boundary_temp = 0;
+            }
+            boundary += boundary_temp;
+        }
+
+        //cout << "boundary end\n";
+
+        //outfile << t << "   " << boundary;
+
+        //cout << "anisotropic stress\n";
+
+        // compute Pi and Lapl_Pi
+        for (int j = 0; j < jb; j++) {
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            if (dj[j] <= 1.0 / k - R_n) { // bubble fully inside the patch
+                // compute the average sigma*gamma[j]
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                // and multiply it properly to get the anisotropic stress
+                Pi_temp *= pow(R_n, 4.0) * pow(k, 3.0) * pow(a, -1.0) / 5.;
+                LaplPi_temp = 0.;
+            }
+            else if (dj[j] < R_n - 1.0 / k) { // bubble fully enclosing the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (5. * pow(R_n, 2.0) - 3. * pow(k, -2.0) - 5 * pow(dj[j], 2.0)) / (10. * R_n * a);
+                LaplPi_temp *= -3.0 * pow(a * R_n, -1.0);
+            }
+            else if (dj[j] >= abs(1.0 / k - R_n) && dj[j] <= R_n + 1.0 / k) { // bubble crossing the surface of the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (pow(dj[j], 3.0) + 5. * pow(1. / k - R_n, 3.0) + 3. * pow(dj[j], 2.0) * (1. / k + R_n) - dj[j] * (9. * pow(k, -2.0) - 12. * R_n / k - pow(R_n, 2.0))) * pow(1. / k + R_n - dj[j], 3.0) * pow(k, 3.0) / (160. * a * dj[j] * R_n);
+                LaplPi_temp *= 3. * pow(k, 3.0) * (4. * pow(1. / k - dj[j], 2.0) * pow(k, -2.0) - pow(pow(k, -2.0) + pow(R_n, 2.0) - pow(dj[j], 2.0), 2.0)) / (16. * a * R_n * dj[j]);
+            }
+            else { // bubble fully outside the patch, should always be false
+                Pi_temp = 0.;
+                LaplPi_temp = 0.;
+                cout << "Cos sie odjebalo\n";
+            }
+            //cout << "Pi_temp = " << Pi_temp << ", LaplPi_temp = " << LaplPi_temp << endl;
+            Pi_s += Pi_temp;
+            LaplPi += LaplPi_temp;
+        }
+
+        //cout << "anisotropic stress end\n";
+
+        // compute v 
+        for (int j = 0; j < jb; j++) {
+            v_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+            //cout << "boundary = " << boundary_temp << endl;
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                v_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+            }
+            v_temp *= -Vfrac(rj[j], dj[j], k) / a;
+            v += v_temp;
+        }
+
+        //cout << "compute dNdt\n";
+        
+        // compute dN/dt corrected by perturbations in the patch - assume that perturbations OUTSIDE can be also approximated by the values inside 
+        dNdt = 4. * PI / 3. * Gamma(t) * pow(a, 3.0) * (1. + Phi - 3. * Psi) * pow(k, -3.0);
+        R_out = 0;
+        for (int j = jt - 1; j >= 0; j--) {
+            R_out += (dt / at[j][1]) * sqrt(abs(1. + 2. * phiN[j][1] + 2. * psiN[j][1]));
+            dNdt += 4 * PI * dt * Gamma(taut[j][0]) * pow(at[j][1], 3.0) * (1. + phiN[j][1] - 3. * psiN[j][1]) * pow(1. / k + R_out, 2.0) * (1. + Phi + Psi) / a;
+        }
+
+        //cout << "compute dNdt end\n";
+
+        //cout << setprecision(8) << t << "   " << dNdt << "   " << dNdt2 << "   " << (dNdt - dNdt2) / dNdt2 << "   " << Phi << endl;
+
+        //cout << "bubble nucleate\n";
+
+        // try to generate a bubble
+        if (jb < J && dt * dNdt < 0.1) { // simple method should be accurate when probability of nucleating more than 1 bubble at the single timestep is sufficiently low
+           if (dt * dNdt > randomreal(0.0, 1.0, mt)) {
+                    //cout << "Nucleating bubble\n";
+                tauj.push_back(taut[jt][1]);
+                dj.push_back(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt]));
+                rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                    jtn.push_back(jt);
+                }
+                else { // bubble nucleated outside - in the approximation where perturbations does not influence its nucleation and growth before entering the patch
+                    jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                    if (jtn[jb] == jt) { // if finditerG() screws things up
+                        jtn[jb] -= 1;
+                    }
+                    gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                    gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                }
+                //outfileBub << jt << "   " << dj[jb] << endl;
+
+                jb++;
+            }
+        }
+
+        else if (jb < J) { // if dN is too large, we may nucleate more than 1 bubble
+            poisson_distribution<int> poisson(dt * dNdt);
+            Nbubbles = poisson(mt);
+            for (int j = 0; j < Nbubbles; j++) {
+                if (jb < J) { // have to keep it like that for now
+                    //cout << "Nucleating bubble\n";
+                    tauj.push_back(taut[jt][1]);
+                    dj.push_back(findrootG(randomreal(0.0, pd[jt][jdmax - 1][1], mt), 0.0000001, pd[jt]));
+                    rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                    if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                        jtn.push_back(jt);
+                    }
+                    else { // bubble nucleated outside - in the approximation where perturbations does not influence its nucleation and growth before entering the patch
+                        jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                        if (jtn[jb] == jt) { // if finditerG() screws things up
+                            jtn[jb] -= 1;
+                        }
+                        gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                        gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                    }
+                    //outfileBub << jt << "   " << dj[jb] << endl;
+
+                    jb++;
+                }
+            }
+        }
+
+        //cout << "bubble nucleate end\n";
+
+        //cout << "evolution start\n";
+
+        // compute the false vacuum fraction
+        FS = 1.0;
+        for (int j = 0; j < jb; j++) {
+            rj[j] += sqrt(abs(1.0 + 2. * Psi + 2. * Phi)) * dt / a;
+            // rj[j] += (1.0 + Phi + Psi) * dt / a;
+            FS *= 1.0 - Vfrac(rj[j], dj[j], k);
+        }
+        rhoV = rhoV0 * FS * FW[jt][1];
+
+        deltarhoV0 = deltarhoV; // in previous timestep
+        deltarhoV = rhoV - rhoVb;
+
+        // full system in NG
+        dPsi = dt * (-H * Phi - 4 * PI * a * v);
+
+        deltarhoR += -(deltarhoV - deltarhoV0) + 3.0 * (rho + P) * dPsi + (boundary - 3 * H * (deltarho + deltaP)) * dt;
+        Psi += dPsi;
+
+        Phi = Psi - 8 * PI * a * a * Pi_s;
+
+        // delta_C in a smart way incorporating the anisotropic stress
+        deltarho_C += (boundary + 2. * H * LaplPi - 3. * H * deltarho_C) * dt;
+
+        if (abs(Phi + Psi) >= 1) {
+            cout << "t = " << t << ", Phi = " << Phi << ", Psi = " << Psi << ", DeltaC = " << deltarho_C << endl;
+        }
+
+        deltarho = deltarhoR + deltarhoV;
+        deltaP = deltarhoR / 3.0 - deltarhoV;
+
+        //cout << "evolution end\n";
+
+        tmp[0] = t;
+        tmp[1] = rhoV / rhoV0;
+        F.push_back(tmp);
+
+        //outfile << "   " << rhoV / rhoV0 << endl;
+
+        tmp[1] = deltarho / rho;
+        deltaN.push_back(tmp);
+
+        tmp[1] = Phi;
+        phiN.push_back(tmp);
+
+        tmp[1] = Psi;
+        psiN.push_back(tmp);
+
+        tmp[1] = v;
+        vN.push_back(tmp);
+
+        tmp[1] = Psi - a * H * v / (rho + P);
+        R.push_back(tmp);
+
+        tmp[1] = boundary;
+        Boundary.push_back(tmp);
+
+
+        tmp[1] = Pi_s;
+        Pi.push_back(tmp);
+
+        tmp[1] = LaplPi;
+        Lapl_Pi.push_back(tmp);
+
+
+        tmp[1] = deltarho_C / rho;
+        deltaC.push_back(tmp);
+
+        tmp[1] = (dNdt - N[jt][2]) / N[jt][2];
+        dNdttab.push_back(tmp);
+
+    }
+    //outfile.close();
+    //outfileBub.close();
+}
+
+// corrections to the expected number of bubbles & pd
+void rhoevolutionNG_new2(function<double(double)> Gamma, vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi,  vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ, vector<vector<double> >& dNdttab, vector<vector<vector<double> > >& deltapd) {
+
+    const double dt = at[1][0] - at[0][0];
+    double rhoV0 = rhoVt[0][1];
+
+    double t = Ht[0][0];
+    vector<double> tmp(2);
+    vector<double> tmpbig(3);
+    vector<vector<double> > tmppd(jdmax, vector<double>(3)); // temp vector for pd dist
+    vector<double> tmpFnotj(2); //[F, dF]
+    tmp[0] = t;
+    tmp[1] = 1.0;
+    F.push_back(tmp);
+
+    tmp[1] = 0.0;
+    deltaN.push_back(tmp);
+    phiN.push_back(tmp);
+    psiN.push_back(tmp);
+    vN.push_back(tmp);
+    R.push_back(tmp);
+    Boundary.push_back(tmp);
+
+    Pi.push_back(tmp);
+    Lapl_Pi.push_back(tmp);
+
+    dNdttab.push_back(tmp);
+
+
+    deltaC.push_back(tmp);
+
+    // setup and initialize pd
+    double tau_n_0; // bubble nucleation time neglecting perturbations
+    double tau_n, t_n, a_n, phi_n;
+    double rad_at_t; //  used to find the time at which bubble nucleates outside the patch
+    int jtn_0;
+    double dmax = 1.0 / k + radius(taut[taut.size() - 1][1], taut[0][1]);
+    int Nd_inside_patch = (int)(1. / (k * dmax) * (jdmax - 1)) + 1; // # of steps in d between 0 and 1/k, in order to hit it exactly
+    double dd = (1.0 / k) / Nd_inside_patch;
+    double d, p, ptot = 0.0;
+    for (int jd = 0; jd < jdmax; jd++) {
+        d = dd * jd;
+        p = 0.;
+        if (1.0 / k > d) {
+            p = 4.0 * PI * Gamma(taut[0][0]) * pow(at[0][1], 3.0) * pow(d, 2.0) / N[0][2];
+        }
+        ptot += p;
+        tmppd[jd][0] = d;
+        tmppd[jd][1] = dd * ptot;
+        tmppd[jd][2] = p;
+    }
+    deltapd.push_back(tmppd);
+
+    double deltarhoV = 0.0, deltarhoR = 0.0, deltarho = 0.0, deltaP = 0.0, Phi = 0.0, Psi = 0.0, PhiB = 0.0, Pi_s = 0.0, LaplPi = 0.0;
+    double v_temp, Pi_temp, LaplPi_temp;
+    double deltarho_C = 0; // delta in comoving gauge, computed with new method
+    double cs, deltaPnad, PhiY = 0.0, dPhidtY = 0.0, deltaY = 0.0, vY, ddPhidtY;
+    double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    double dR, R_n, dA;
+    double dNdt, R_out; // variables defined for the purpose of computing dN/dt with perturbations
+    int Nbubbles; // in case we nucleate >1 bubble at a single timestep
+    vector<double> tauj, dj, rj;
+    vector<int> jtn; // iterators for nucleation times
+    vector<vector<double> > gamma_w_c(J); // we store Lorentz factor for all possible collision times, for all J bubbles we simulate - gamma[jb][jc][gamma(t, tc(jc), tn(jtn(jb))]
+    // we iterate jc s.t jc = 0 corresponds to t = tn(jtn) + dt (first possible collision time for bubble nucleated at tn)
+    vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt
+
+    // initialize this guy manually, bc the loop starts at jt = 1 (not jt = 0)
+    tmpFnotj[0] = 1;
+    tmpFnotj[1] = 0.;
+    for (int j = 0; j < J; j++) {
+        dFnotj[j].reserve(at.size());
+        dFnotj[j].emplace_back(tmpFnotj);
+    }
+
+
+    //ofstream outfile, outfileBub;
+    //outfile.open("boundary_full_5.000_gammaperbeta_0.000_13.dat");
+   // outfileBub.open("bubbles_5.000_gammaperbeta_0.000_13.dat");
+
+    int jb = 0;
+    for (int jt = 1; jt < at.size(); jt++) { // changed starting point from 0 to 1, because vector size mismatch and 2 values for the 0th element otherwise
+        t = taut[jt][0];
+        tau = taut[jt][1];
+        H = Ht[jt][1];
+        a = at[jt][1];
+
+        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
+        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles
+        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        // (rho + P)v
+        v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+        v += vJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        //cout << t << "   " << jb << endl;
+
+        // background quantities
+        rhoVb = rhoVt[jt][1];
+        rhoRb = rhoRt[jt][1];
+        rho = rhoRb + rhoVb;
+        P = rhoRb / 3.0 - rhoVb;
+
+        // compute \dot F_k^{\neq j}(t) * dt - worth checking if it's OK
+        if (jb == 0) {
+            tmpFnotj[0] = 1;
+            tmpFnotj[1] = 0.;
+            for (int j = 0; j < J; j++) {
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+        else {
+            for (int j = 0; j < J; j++) {
+                Fnotj0 = dFnotj[j].back()[0];
+                tmpFnotj[0] = 1;
+                for (int i = 0; i < jb; i++) { // compute F^{\neq j} sourced by bubbles in the simulation
+                    if (i != j) {
+                        tmpFnotj[0] *= 1. - Vfrac(rj[i], dj[i], k);
+                    }
+                }
+                tmpFnotj[0] *= FW[jt][1]; // include the influence of late bubbles
+                tmpFnotj[1] = tmpFnotj[0] - Fnotj0; //dF
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+
+        // compute the gamma factor for all the bubbles nucleated before jt
+        for (int j = 0; j < jb; j++) {
+            dR = taut[jt][1] - taut[jt - 1][1]; // we change dt to dR, solving for gamma(t(R))
+            R_n = taut[jt][1] - taut[jtn[j]][1]; // radius of bubble nucleated at t_n
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) { // evolve the Lorentz factor for the walls that has collided before jt
+                gamma_w_c[j][jc] -= dR * (gamma_w_c[j][jc] / R_n) * (2. + 3. * R_n * at[jt][1] * Ht[jt][1]);
+            }
+            gamma_w_c[j].emplace_back(gamma_w_vec[jtn[j]][jt - jtn[j]]); // walls colliding precisely at jt
+        }
+
+        //cout << "boundary start\n";
+
+        // compute the boundary term - we can do it now cause bubble nucleating at jt wouldn't influence it anyway
+        for (int j = 0; j < jb; j++) {
+            dA = dArea(rj[j], dj[j], k);
+            //cout << "dA = " <<  dA << endl;
+            if (dA != 0.) {
+                boundary_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                //cout << "boundary = " << boundary_temp << endl;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    boundary_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                boundary_temp *= dA * pow(a, -2.0);
+                //cout << "boundary = " << boundary_temp << endl;
+            }
+            else {
+                boundary_temp = 0;
+            }
+            boundary += boundary_temp;
+        }
+
+        //cout << "boundary end\n";
+
+        //outfile << t << "   " << boundary;
+
+        //cout << "anisotropic stress\n";
+
+        // compute Pi and Lapl_Pi
+        for (int j = 0; j < jb; j++) {
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            if (dj[j] <= 1.0 / k - R_n) { // bubble fully inside the patch
+                // compute the average sigma*gamma[j]
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                // and multiply it properly to get the anisotropic stress
+                Pi_temp *= pow(R_n, 4.0) * pow(k, 3.0) * pow(a, -1.0) / 5.;
+                LaplPi_temp = 0.;
+            }
+            else if (dj[j] < R_n - 1.0 / k) { // bubble fully enclosing the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (5. * pow(R_n, 2.0) - 3. * pow(k, -2.0) - 5 * pow(dj[j], 2.0)) / (10. * R_n * a);
+                LaplPi_temp *= -3.0 * pow(a * R_n, -1.0);
+            }
+            else if (dj[j] >= abs(1.0 / k - R_n) && dj[j] <= R_n + 1.0 / k) { // bubble crossing the surface of the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (pow(dj[j], 3.0) + 5. * pow(1. / k - R_n, 3.0) + 3. * pow(dj[j], 2.0) * (1. / k + R_n) - dj[j] * (9. * pow(k, -2.0) - 12. * R_n / k - pow(R_n, 2.0))) * pow(1. / k + R_n - dj[j], 3.0) * pow(k, 3.0) / (160. * a * dj[j] * R_n);
+                LaplPi_temp *= 3. * pow(k, 3.0) * (4. * pow(1. / k - dj[j], 2.0) * pow(k, -2.0) - pow(pow(k, -2.0) + pow(R_n, 2.0) - pow(dj[j], 2.0), 2.0)) / (16. * a * R_n * dj[j]);
+            }
+            else { // bubble fully outside the patch, should always be false
+                Pi_temp = 0.;
+                LaplPi_temp = 0.;
+                cout << "rj[j] = " << rj[j] << ", R_n = " << R_n << ", dj[j] = " << dj[j] << ", k^-1 = " << 1. / k << endl;
+            }
+            //cout << "Pi_temp = " << Pi_temp << ", LaplPi_temp = " << LaplPi_temp << endl;
+            Pi_s += Pi_temp;
+            LaplPi += LaplPi_temp;
+        }
+
+        //cout << "anisotropic stress end\n";
+        
+        // compute v 
+        for (int j = 0; j < jb; j++) {
+            v_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+            //cout << "boundary = " << boundary_temp << endl;
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                v_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+            }
+            v_temp *= -Vfrac(rj[j], dj[j], k) / a;
+            v += v_temp;
+        }
+
+        // compute dN/dt corrected by perturbations in the patch - assume that perturbations OUTSIDE can be also approximated by the values inside 
+       
+        dNdt = 4. * PI / 3. * Gamma(t) * pow(a, 3.0) * (1. + Phi - 3. * Psi) * pow(k, -3.0);
+        R_out = 0;
+        for (int j = jt - 1; j >= 0; j--) {
+            R_out += (dt / at[j][1]) * sqrt(abs(1. + 2. * phiN[j][1] + 2. * psiN[j][1]));
+            dNdt += 4 * PI * dt * Gamma(taut[j][0]) * pow(at[j][1], 3.0) * (1. + phiN[j][1] - 3. * psiN[j][1]) * pow(1. / k + R_out, 2.0) * (1. + Phi + Psi) / a;
+        }
+
+        //cout << setprecision(8) << t << "   " << dNdt << "   " << dNdt2 << "   " << (dNdt - dNdt2) / dNdt2 << "   " << Phi << endl;
+
+        // compute pd including perturbations - perturbations outside patch taken as equal to those inside
+        ptot = 0.0;
+        for (int jd = 0; jd < jdmax; jd++) {
+            d = dd * jd;
+            p = 0.;
+            if (1.0 / k >= d) {
+                p = 4.0 * PI * Gamma(t) * pow(a, 3.0) * pow(d, 2.0) * (1. - 2. * Phi) / dNdt;
+            }
+            // distribution for bubbles entering our volume at jt from outside
+            else if ((1.0 / k) + radius_pert(taut[jt][1], taut[0][1], jt, 0, phiN, at) > d) {
+                rad_at_t = d - 1.0 / k;
+                for (int i = jt - 1; rad_at_t > 0; i--) {
+                    rad_at_t -= sqrt(abs((1.0 + 2. * phiN[i][1] + 2. * psiN[i][1]))) * dt / at[i][1];
+                    jtn_0 = i;
+                    if (i == 0) {
+                        break;
+                    }
+                }
+                tau_n = taut[jtn_0][1];
+                t_n = findrootG(tau_n, taut[1][0] - taut[0][0], taut); // cosmic nucleation time
+                a_n = at[jtn_0][1];
+                phi_n = phiN[jtn_0][1];
+                p = 4.0 * PI * Gamma(t_n) * (pow(a_n, 4.0) / at[jt][1]) * pow(d, 2.0) * (1. - 2. * phi_n) * (1. + 2. * Phi) / dNdt; // be careful with integrating \delta(R(t;t_n))
+            }
+            ptot += p;
+            tmppd[jd][0] = d;
+            tmppd[jd][1] = dd * ptot;
+            tmppd[jd][2] = p;
+        }
+        deltapd.push_back(tmppd);
+
+        // try to generate a bubble
+        if (jb < J && dt * dNdt < 0.1) { // simple method should be accurate when probability of nucleating more than 1 bubble at the single timestep is sufficiently low
+            if (dt * dNdt > randomreal(0.0, 1.0, mt)) {
+                //cout << "Nucleating bubble\n";
+                tauj.push_back(taut[jt][1]);
+                dj.push_back(findrootG(randomreal(0.0, tmppd[jdmax - 1][1], mt), 0.001, tmppd));
+                rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                    jtn.push_back(jt);
+                }
+                else { // bubble nucleated outside - in the approximation where perturbations does influence its nucleation and growth before entering the patch
+                    rad_at_t = dj[jb] - 1.0 / k;
+                    for (int i = jt - 1; rad_at_t > 0; i--) {
+                        rad_at_t -= sqrt(abs(1.0 + 2. * phiN[i][1] + 2. * psiN[i][1])) * dt / at[i][1];
+                        jtn_0 = i;
+                        if (i == 0) {
+                            break;
+                        }
+                    }
+                    jtn.push_back(jtn_0);
+                    gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                    gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                }
+                //outfileBub << jt << "   " << dj[jb] << endl;
+
+                jb++;
+            }
+        }
+
+        else if (jb < J) { // if dN is too large, we may nucleate more than 1 bubble
+            poisson_distribution<int> poisson(dt * dNdt);
+            Nbubbles = poisson(mt);
+            for (int j = 0; j < Nbubbles; j++) {
+                if (jb < J) { // have to keep it like that for now
+                    //cout << "Nucleating bubble\n";
+                    tauj.push_back(taut[jt][1]);
+                    dj.push_back(findrootG(randomreal(0.0, tmppd[jdmax - 1][1], mt), 0.001, tmppd));
+                    rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                    if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                        jtn.push_back(jt);
+                    }
+                    else { // bubble nucleated outside - in the approximation where perturbations does influence its nucleation and growth before entering the patch
+                        rad_at_t = dj[jb] - 1.0 / k;
+                        for (int i = jt - 1; rad_at_t > 0; i--) {
+                            rad_at_t -= sqrt(abs(1.0 + 2. * phiN[i][1] + 2. * psiN[i][1])) * dt / at[i][1];
+                            jtn_0 = i;
+                            if (i == 0) {
+                                break;
+                            }
+                        }
+                        jtn.push_back(jtn_0);
+                        gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                        gamma_w_c[jb] = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                    }
+                    //outfileBub << jt << "   " << dj[jb] << endl;
+
+                    jb++;
+                }
+            }
+        }
+
+        // compute the false vacuum fraction
+        FS = 1.0;
+        for (int j = 0; j < jb; j++) {
+            rj[j] += sqrt(abs(1.0 + 2. * Psi + 2. * Phi)) * dt / a;
+            // rj[j] += (1.0 + Phi + Psi) * dt / a;
+            FS *= 1.0 - Vfrac(rj[j], dj[j], k);
+        }
+        rhoV = rhoV0 * FS * FW[jt][1];
+
+        deltarhoV0 = deltarhoV; // in previous timestep
+        deltarhoV = rhoV - rhoVb;
+
+        // full system in NG
+        dPsi = dt * (-H * Phi - 4 * PI * a * v);
+
+        deltarhoR += -(deltarhoV - deltarhoV0) + 3.0 * (rho + P) * dPsi + (boundary - 3 * H * (deltarho + deltaP)) * dt;
+        Psi += dPsi;
+
+        Phi = Psi - 8 * PI * a * a * Pi_s;
+
+        // delta_C in a smart way incorporating the anisotropic stress
+        deltarho_C += (boundary + 2. * H * LaplPi - 3. * H * deltarho_C) * dt;
+
+        if (abs(Phi + Psi) >= 1) {
+            cout << "t = " << t << ", Phi = " << Phi << ", Psi = " << Psi << ", DeltaC = " << deltarho_C << endl;
+        }
+
+        deltarho = deltarhoR + deltarhoV;
+        deltaP = deltarhoR / 3.0 - deltarhoV;
+
+        tmp[0] = t;
+        tmp[1] = rhoV / rhoV0;
+        F.push_back(tmp);
+
+        //outfile << "   " << rhoV / rhoV0 << endl;
+
+        tmp[1] = deltarho / rho;
+        deltaN.push_back(tmp);
+
+        tmp[1] = Phi;
+        phiN.push_back(tmp);
+
+        tmp[1] = Psi;
+        psiN.push_back(tmp);
+
+        tmp[1] = v;
+        vN.push_back(tmp);
+
+        tmp[1] = Psi - a * H * v / (rho + P);
+        R.push_back(tmp);
+
+        tmp[1] = boundary;
+        Boundary.push_back(tmp);
+
+        tmp[1] = Pi_s;
+        Pi.push_back(tmp);
+
+        tmp[1] = LaplPi;
+        Lapl_Pi.push_back(tmp);
+
+
+        tmp[1] = deltarho_C / rho;
+        deltaC.push_back(tmp);
+
+        tmp[1] = (dNdt - N[jt][2]) / N[jt][2];
+        dNdttab.push_back(tmp);
+
+    }
+    //outfile.close();
+    //outfileBub.close();
+}
+
+// corrections to the expected number of bubbles & pd & gamma - full setup
+void rhoevolutionNG_new4(function<double(double)> Gamma, vector<vector<double> >& F, vector<vector<double> >& deltaC, vector<vector<double> >& deltaN, vector<vector<double> >& phiN, vector<vector<double> >& psiN, vector<vector<double> >& vN, vector<vector<double> >& Boundary, vector<vector<double> >& R, vector<vector<double> >& Pi, vector<vector<double> >& Lapl_Pi, vector<vector<double> >& taut, vector<vector<double> >& at, vector<vector<double> >& Ht, vector<vector<double> >& rhoRt, vector<vector<double> >& rhoVt, vector<vector<double> >& FW, vector<vector<double> >& N, vector<vector<double> >& vbkgt, vector<vector<double> >& Pibkgt, vector<vector<vector<double> > >& pd, double k, int J, int jdmax, rgen& mt, vector<vector<double> >& gamma_w_vec, vector<vector<double> >& boundaryJ, vector<vector<double> >& LaplPiJ, vector<vector<double> >& vJ, vector<vector<double> >& PiJ, vector<vector<double> >& dNdttab, vector<vector<vector<double> > >& deltapd) {
+
+    const double dt = at[1][0] - at[0][0];
+    double rhoV0 = rhoVt[0][1];
+
+    double t = Ht[0][0];
+    vector<double> tmp(2);
+    vector<double> tmpbig(3);
+    vector<vector<double> > tmppd(jdmax, vector<double>(3)); // temp vector for pd dist
+    vector<double> tmpFnotj(2); //[F, dF]
+    tmp[0] = t;
+    tmp[1] = 1.0;
+    F.push_back(tmp);
+
+    tmp[1] = 0.0;
+    deltaN.push_back(tmp);
+    phiN.push_back(tmp);
+    psiN.push_back(tmp);
+    vN.push_back(tmp);
+    R.push_back(tmp);
+    Boundary.push_back(tmp);
+
+    Pi.push_back(tmp);
+    Lapl_Pi.push_back(tmp);
+
+    dNdttab.push_back(tmp);
+
+
+    deltaC.push_back(tmp);
+
+    // setup and initialize pd
+    double tau_n_0; // bubble nucleation time neglecting perturbations
+    double tau_n, t_n, a_n, phi_n;
+    double rad_at_t; //  used to find the time at which bubble nucleates outside the patch
+    double gamma_uncol; // used to generate gamma_w_c for bubbles nucleated outside the patch
+    int jtn_0;
+    double dmax = 1.0 / k + radius(taut[taut.size() - 1][1], taut[0][1]);
+    int Nd_inside_patch = (int)(1. / (k * dmax) * (jdmax - 1)) + 1; // # of steps in d between 0 and 1/k, in order to hit it exactly
+    double dd = (1.0 / k) / Nd_inside_patch;
+    double d, p, ptot = 0.0;
+    for (int jd = 0; jd < jdmax; jd++) {
+        d = dd * jd;
+        p = 0.;
+        if (1.0 / k > d) {
+            p = 4.0 * PI * Gamma(taut[0][0]) * pow(at[0][1], 3.0) * pow(d, 2.0) / N[0][2];
+        }
+        ptot += p;
+        tmppd[jd][0] = d;
+        tmppd[jd][1] = dd * ptot;
+        tmppd[jd][2] = p;
+    }
+    deltapd.push_back(tmppd);
+
+    double deltarhoV = 0.0, deltarhoR = 0.0, deltarho = 0.0, deltaP = 0.0, Phi = 0.0, Psi = 0.0, PhiB = 0.0, Pi_s = 0.0, LaplPi = 0.0;
+    double v_temp, Pi_temp, LaplPi_temp;
+    double deltarho_C = 0; // delta in comoving gauge, computed with new method
+    double cs, deltaPnad, PhiY = 0.0, dPhidtY = 0.0, deltaY = 0.0, vY, ddPhidtY;
+    double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    double dR, R_n, dA;
+    double dNdt, R_out; // variables defined for the purpose of computing dN/dt with perturbations
+    int Nbubbles; // in case we nucleate >1 bubble at a single timestep
+    vector<double> tauj, dj, rj;
+    vector<int> jtn; // iterators for nucleation times
+    vector<vector<double> > gamma_w_c(J); // we store Lorentz factor for all possible collision times, for all J bubbles we simulate - gamma[jb][jc][gamma(t, tc(jc), tn(jtn(jb))]
+    // we iterate jc s.t jc = 0 corresponds to t = tn(jtn) + dt (first possible collision time for bubble nucleated at tn)
+    vector<vector<vector<double> > > dFnotj(J); // change of volume fraction of all the bubbles other than jth, \dot F_k^{\neq j}(t) * dt
+
+    // initialize this guy manually, bc the loop starts at jt = 1 (not jt = 0)
+    tmpFnotj[0] = 1;
+    tmpFnotj[1] = 0.;
+    for (int j = 0; j < J; j++) {
+        dFnotj[j].reserve(at.size());
+        dFnotj[j].emplace_back(tmpFnotj);
+    }
+
+
+    //ofstream outfile, outfileBub;
+    //outfile.open("boundary_full_5.000_gammaperbeta_0.000_13.dat");
+   // outfileBub.open("bubbles_5.000_gammaperbeta_0.000_13.dat");
+
+    int jb = 0;
+    for (int jt = 1; jt < at.size(); jt++) { // changed starting point from 0 to 1, because vector size mismatch and 2 values for the 0th element otherwise
+        t = taut[jt][0];
+        tau = taut[jt][1];
+        H = Ht[jt][1];
+        a = at[jt][1];
+
+        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
+        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles
+        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        // (rho + P)v
+        v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+        v += vJ[jt][1]; // add the contribution from j>j_c bubbles
+
+        //cout << t << "   " << jb << endl;
+
+        // background quantities
+        rhoVb = rhoVt[jt][1];
+        rhoRb = rhoRt[jt][1];
+        rho = rhoRb + rhoVb;
+        P = rhoRb / 3.0 - rhoVb;
+
+        // compute \dot F_k^{\neq j}(t) * dt - worth checking if it's OK
+        if (jb == 0) {
+            tmpFnotj[0] = 1;
+            tmpFnotj[1] = 0.;
+            for (int j = 0; j < J; j++) {
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+        else {
+            for (int j = 0; j < J; j++) {
+                Fnotj0 = dFnotj[j].back()[0];
+                tmpFnotj[0] = 1;
+                for (int i = 0; i < jb; i++) { // compute F^{\neq j} sourced by bubbles in the simulation
+                    if (i != j) {
+                        tmpFnotj[0] *= 1. - Vfrac(rj[i], dj[i], k);
+                    }
+                }
+                tmpFnotj[0] *= FW[jt][1]; // include the influence of late bubbles
+                tmpFnotj[1] = tmpFnotj[0] - Fnotj0; //dF
+                dFnotj[j].emplace_back(tmpFnotj);
+            }
+        }
+
+        // compute the gamma factor for all the bubbles nucleated before jt
+        for (int j = 0; j < jb; j++) {
+            //cout << "gamma computation, j = " << j << endl;
+            
+            if (gamma_w_c[j].size() == 0) { // for a bubble nucleated in a previous timestep
+                gamma_w_c[j].emplace_back(rhoV0 * rj[j] * a / 2.);
+            }
+            else {
+                if (dj[j] > 1. / k) {
+                    rad_at_t = rj[j] + dj[j] - 1. / k; // radius of j'th bubble at time t, if nucleated outside
+                }
+                else {
+                    rad_at_t = rj[j]; // radius of j'th bubble at time t, if nucleated inside
+                }
+                gamma_uncol = gamma_w_c[j].back(); // the last element is equal to the gamma of uncollided bubble at previous timestep
+                gamma_uncol += (dt / a) * (a * rhoV0 * (1 + phiN[jt - 1][1]) - 2. * (1 + phiN[jt - 1][1] + psiN[jt - 1][1]) * gamma_uncol / rad_at_t - 3. * (a * H - (psiN[jt - 1][1] - psiN[jt - 2][1]) / (dt / a)) * gamma_uncol); // psiN taken from earlier timestep because life is hard
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) { // evolve the Lorentz factor for the walls that has collided before jt
+                    gamma_w_c[j][jc] -= (dt / a) * (2. * (1 + phiN[jt - 1][1] + psiN[jt - 1][1]) * gamma_w_c[j][jc] / rad_at_t + 3. * (a * H - (psiN[jt - 1][1] - psiN[jt - 2][1]) / (dt / a)) * gamma_w_c[j][jc]);
+                }
+                gamma_w_c[j].emplace_back(gamma_uncol); // walls colliding precisely at jt
+            }
+            
+            //cout << "gamma for j = " << j << " computed\n";
+        }
+
+        //cout << "boundary start\n";
+
+        // compute the boundary term - we can do it now cause bubble nucleating at jt wouldn't influence it anyway
+        for (int j = 0; j < jb; j++) {
+            dA = dArea(rj[j], dj[j], k);
+            //cout << "dA = " <<  dA << endl;
+            if (dA != 0.) {
+                boundary_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                //cout << "boundary = " << boundary_temp << endl;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    boundary_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                boundary_temp *= dA * pow(a, -2.0);
+                //cout << "boundary = " << boundary_temp << endl;
+            }
+            else {
+                boundary_temp = 0;
+            }
+            boundary += boundary_temp;
+        }
+
+        //cout << "boundary end\n";
+
+        //outfile << t << "   " << boundary;
+
+        // compute Pi and Lapl_Pi
+        for (int j = 0; j < jb; j++) {
+            R_n = rj[j] + max(0., dj[j] - 1. / k); // actual radius of the bubble
+            if (dj[j] <= 1.0 / k - R_n) { // bubble fully inside the patch
+                // compute the average sigma*gamma[j]
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                }
+                // and multiply it properly to get the anisotropic stress
+                Pi_temp *= pow(R_n, 4.0) * pow(k, 3.0) * pow(a, -1.0) / 5.;
+                LaplPi_temp = 0.;
+            }
+            else if (dj[j] < R_n - 1.0 / k) { // bubble fully enclosing the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (5. * pow(R_n, 2.0) - 3. * pow(k, -2.0) - 5 * pow(dj[j], 2.0)) / (10. * R_n * a);
+                LaplPi_temp *= -3.0 * pow(a * R_n, -1.0);
+            }
+            else if (dj[j] >= abs(1.0 / k - R_n) && dj[j] <= R_n + 1.0 / k) { // bubble crossing the surface of the patch
+                Pi_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+                LaplPi_temp = Pi_temp;
+                for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                    Pi_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+                    LaplPi_temp = Pi_temp;
+                }
+                Pi_temp *= (pow(dj[j], 3.0) + 5. * pow(1. / k - R_n, 3.0) + 3. * pow(dj[j], 2.0) * (1. / k + R_n) - dj[j] * (9. * pow(k, -2.0) - 12. * R_n / k - pow(R_n, 2.0))) * pow(1. / k + R_n - dj[j], 3.0) * pow(k, 3.0) / (160. * a * dj[j] * R_n);
+                LaplPi_temp *= 3. * pow(k, 3.0) * (4. * pow(1. / k - dj[j], 2.0) * pow(k, -2.0) - pow(pow(k, -2.0) + pow(R_n, 2.0) - pow(dj[j], 2.0), 2.0)) / (16. * a * R_n * dj[j]);
+            }
+            else { // bubble fully outside the patch, should always be false
+                Pi_temp = 0.;
+                LaplPi_temp = 0.;
+                cout << "rj[j] = " << rj[j] << ", R_n = " << R_n << ", dj[j] = " << dj[j] << ", k^-1 = " << 1. / k << endl;
+            }
+            //cout << "Pi_temp = " << Pi_temp << ", LaplPi_temp = " << LaplPi_temp << endl;
+            Pi_s += Pi_temp;
+            LaplPi += LaplPi_temp;
+        }
+
+        //cout << "anisotropic stress end\n";
+
+        // compute v 
+        for (int j = 0; j < jb; j++) {
+            v_temp = dFnotj[j][jt][0] * gamma_w_vec[jtn[j]][jt - jtn[j]]; // uncollided part
+            //cout << "boundary = " << boundary_temp << endl;
+            for (int jc = 0; jc < gamma_w_c[j].size(); jc++) {
+                v_temp -= dFnotj[j][jc + jtn[j] + 1][1] * gamma_w_c[j][jc];
+            }
+            v_temp *= -Vfrac(rj[j], dj[j], k) / a;
+            v += v_temp;
+        }
+
+        // compute dN/dt corrected by perturbations in the patch - assume that perturbations OUTSIDE can be also approximated by the values inside 
+        dNdt = 4. * PI / 3. * Gamma(t) * pow(a, 3.0) * (1. + Phi - 3. * Psi) * pow(k, -3.0);
+        R_out = 0;
+        for (int j = jt - 1; j >= 0; j--) {
+            R_out += (dt / at[j][1]) * sqrt(abs(1. + 2. * phiN[j][1] + 2. * psiN[j][1]));
+            dNdt += 4 * PI * dt * Gamma(taut[j][0]) * pow(at[j][1], 3.0) * (1. + phiN[j][1] - 3. * psiN[j][1]) * pow(1. / k + R_out, 2.0) * (1. + Phi + Psi) / a;
+        }
+
+        //cout << setprecision(8) << t << "   " << dNdt << "   " << dNdt2 << "   " << (dNdt - dNdt2) / dNdt2 << "   " << Phi << endl;
+
+        // compute pd including perturbations - perturbations outside patch taken as equal to those inside
+        ptot = 0.0;
+        for (int jd = 0; jd < jdmax; jd++) {
+            d = dd * jd;
+            p = 0.;
+            if (1.0 / k >= d) {
+                p = 4.0 * PI * Gamma(t) * pow(a, 3.0) * pow(d, 2.0) * (1. - 2. * Phi) / dNdt;
+            }
+            // distribution for bubbles entering our volume at jt from outside
+            else if ((1.0 / k) + radius_pert(taut[jt][1], taut[0][1], jt, 0, phiN, at) > d) {
+                rad_at_t = d - 1.0 / k;
+                for (int i = jt - 1; rad_at_t > 0; i--) {
+                    rad_at_t -= sqrt(abs((1.0 + 2. * phiN[i][1] + 2. * psiN[i][1]))) * dt / at[i][1];
+                    jtn_0 = i;
+                    if (i == 0) {
+                        break;
+                    }
+                }
+                tau_n = taut[jtn_0][1];
+                t_n = findrootG(tau_n, taut[1][0] - taut[0][0], taut); // cosmic nucleation time
+                a_n = at[jtn_0][1];
+                phi_n = phiN[jtn_0][1];
+                p = 4.0 * PI * Gamma(t_n) * (pow(a_n, 4.0) / at[jt][1]) * pow(d, 2.0) * (1. - 2. * phi_n) * (1. + 2. * Phi) / dNdt; // be careful with integrating \delta(R(t;t_n))
+            }
+            ptot += p;
+            tmppd[jd][0] = d;
+            tmppd[jd][1] = dd * ptot;
+            tmppd[jd][2] = p;
+        }
+        deltapd.push_back(tmppd);
+
+
+        // try to generate a bubble
+        if (jb < J&& dt* dNdt < 0.1) { // simple method should be accurate when probability of nucleating more than 1 bubble at the single timestep is sufficiently low
+            if (dt * dNdt > randomreal(0.0, 1.0, mt)) {
+                //cout << "nucleating bubble\n";
+                tauj.push_back(taut[jt][1]);
+                dj.push_back(findrootG(randomreal(0.0, tmppd[jdmax - 1][1], mt), 0.001, tmppd));
+                rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                    //cout << "inside\n";
+                    jtn.push_back(jt);
+                    gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                }
+                else { // bubble nucleated outside - in the approximation where perturbations does influence its nucleation and growth before entering the patch
+                    //cout << "outside\n";
+                    rad_at_t = dj[jb] - 1.0 / k;
+                    for (int i = jt - 1; rad_at_t > 0; i--) {
+                        rad_at_t -= sqrt(abs((1.0 + 2. * phiN[i][1] + 2. * psiN[i][1]))) * dt / at[i][1];
+                        jtn_0 = i;
+                        if (i == 0) {
+                            break;
+                        }
+                    }
+                    //cout << jt << "   " << jtn_0 << endl;;
+                    jtn.push_back(jtn_0);
+                    rad_at_t = sqrt(abs((1.0 + 2. * phiN[jtn_0][1] + 2. * psiN[jtn_0][1]))) * dt / at[jtn_0 + 1][1]; // bubble radius right after nucleation
+                    // compute the evolution of the gamma factor before the bubble enters the patch
+                    gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                    gamma_uncol = rhoV0 * rad_at_t * at[jtn_0 + 1][1] / 2.; // gamma factor right after nucleation
+                    gamma_w_c[jb].emplace_back(gamma_uncol);
+                    for (int it = jtn_0 + 2; it <= jt; it++) {
+                        //cout << it << endl;
+                        rad_at_t += sqrt(abs(1.0 + 2. * phiN[it - 1][1] + 2. * psiN[it - 1][1])) * dt / at[it][1]; // radius growth at it; phiN taken from previous timestep because cannot proceed otherwise
+                        //cout << "a\n";
+                        for (int itc = jtn_0 + 1; itc < it; itc++) { // loop over already collided times (before it)
+                            gamma_w_c[jb][itc - jtn_0 - 1] -= (dt / at[it][1]) * (2. * (1 + phiN[it - 1][1] + psiN[it - 1][1]) * gamma_w_c[jb][itc - jtn_0 - 1] / rad_at_t + 3. * (at[it][1] * Ht[it][1] - (psiN[it - 1][1] - psiN[it - 2][1]) / (dt / at[it][1])) * gamma_w_c[jb][itc - jtn_0 - 1]);
+                        }
+                        //cout << "b\n";
+                        gamma_uncol += (dt / at[it][1]) * (at[it][1] * rhoV0 * (1 + phiN[it - 1][1]) - 2. * (1 + phiN[it - 1][1] + psiN[it - 1][1]) * gamma_uncol / rad_at_t - 3. * (at[it][1] * Ht[it][1] - (psiN[it - 1][1] - psiN[it - 2][1]) / (dt / at[it][1])) * gamma_uncol);
+                        gamma_w_c[jb].emplace_back(gamma_uncol);
+                    }
+                }
+                //outfileBub << jt << "   " << dj[jb] << endl;
+
+                jb++;
+            }
+        }
+
+        else if (jb < J) { // if dN is too large, we may nucleate more than 1 bubble
+            poisson_distribution<int> poisson(dt * dNdt);
+            Nbubbles = poisson(mt);
+            for (int j = 0; j < Nbubbles; j++) {
+                if (jb < J) { // have to keep it like that for now
+                    //cout << "nucleating bubble\n";
+                    tauj.push_back(taut[jt][1]);
+                    dj.push_back(findrootG(randomreal(0.0, tmppd[jdmax - 1][1], mt), 0.001, tmppd));
+                    rj.push_back(0.0); // bubble radius for bubbles inside, for bubbles outside radius = rj + dj - 1/k
+                    if (dj[jb] <= 1. / k) { // bubble nucleated inside
+                        //cout << "inside\n";
+                        jtn.push_back(jt);
+                        gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                    }
+                    else { // bubble nucleated outside - in the approximation where perturbations does influence its nucleation and growth before entering the patch
+                        //cout << "outside\n";
+                        rad_at_t = dj[jb] - 1.0 / k;
+                        for (int i = jt - 1; rad_at_t > 0; i--) {
+                            rad_at_t -= sqrt(abs((1.0 + 2. * phiN[i][1] + 2. * psiN[i][1]))) * dt / at[i][1];
+                            jtn_0 = i;
+                            if (i == 0) {
+                                break;
+                            }
+                        }
+                        //cout << jt << "   " << jtn_0 << endl;;
+                        jtn.push_back(jtn_0);
+                        rad_at_t = sqrt(abs((1.0 + 2. * phiN[jtn_0][1] + 2. * psiN[jtn_0][1]))) * dt / at[jtn_0 + 1][1]; // bubble radius right after nucleation
+                        // compute the evolution of the gamma factor before the bubble enters the patch
+                        gamma_w_c[jb].reserve(at.size() - jtn[jb] - 1); // reserve space for gamma_w_c, -1 because we forbid collision at nucleation time
+                        gamma_uncol = rhoV0 * rad_at_t * at[jtn_0 + 1][1] / 2.; // gamma factor right after nucleation
+                        gamma_w_c[jb].emplace_back(gamma_uncol);
+                        for (int it = jtn_0 + 2; it <= jt; it++) {
+                            //cout << it << endl;
+                            rad_at_t += sqrt(abs(1.0 + 2. * phiN[it - 1][1] + 2. * psiN[it - 1][1])) * dt / at[it][1]; // radius growth at it; phiN taken from previous timestep because cannot proceed otherwise
+                            //cout << "a\n";
+                            for (int itc = jtn_0 + 1; itc < it; itc++) { // loop over already collided times (before it)
+                                gamma_w_c[jb][itc - jtn_0 - 1] -= (dt / at[it][1]) * (2. * (1 + phiN[it - 1][1] + psiN[it - 1][1]) * gamma_w_c[jb][itc - jtn_0 - 1] / rad_at_t + 3. * (at[it][1] * Ht[it][1] - (psiN[it - 1][1] - psiN[it - 2][1]) / (dt / at[it][1])) * gamma_w_c[jb][itc - jtn_0 - 1]);
+                            }
+                            //cout << "b\n";
+                            gamma_uncol += (dt / at[it][1]) * (at[it][1] * rhoV0 * (1 + phiN[it - 1][1]) - 2. * (1 + phiN[it - 1][1] + psiN[it - 1][1]) * gamma_uncol / rad_at_t - 3. * (at[it][1] * Ht[it][1] - (psiN[it - 1][1] - psiN[it - 2][1]) / (dt / at[it][1])) * gamma_uncol);
+                            gamma_w_c[jb].emplace_back(gamma_uncol);
+                        }
+                    }
+                    //outfileBub << jt << "   " << dj[jb] << endl;
+
+                    jb++;
+                }
+            }
+        }
+
+        // compute the false vacuum fraction
+        FS = 1.0;
+        for (int j = 0; j < jb; j++) {
+            rj[j] += sqrt(abs(1.0 + 2. * Psi + 2. * Phi)) * dt / a;
+            // rj[j] += (1.0 + Phi + Psi) * dt / a;
+            FS *= 1.0 - Vfrac(rj[j], dj[j], k);
+        }
+        rhoV = rhoV0 * FS * FW[jt][1];
+
+        deltarhoV0 = deltarhoV; // in previous timestep
+        deltarhoV = rhoV - rhoVb;
+
+        // full system in NG
+        dPsi = dt * (-H * Phi - 4 * PI * a * v);
+
+        deltarhoR += -(deltarhoV - deltarhoV0) + 3.0 * (rho + P) * dPsi + (boundary - 3 * H * (deltarho + deltaP)) * dt;
+        Psi += dPsi;
+
+        Phi = Psi - 8 * PI * a * a * Pi_s;
+
+        // delta_C in a smart way incorporating the anisotropic stress
+        deltarho_C += (boundary + 2. * H * LaplPi - 3. * H * deltarho_C) * dt;
+
+        deltarho = deltarhoR + deltarhoV;
+        deltaP = deltarhoR / 3.0 - deltarhoV;
+
+        tmp[0] = t;
+        tmp[1] = rhoV / rhoV0;
+        F.push_back(tmp);
+
+        //outfile << "   " << rhoV / rhoV0 << endl;
+
+        tmp[1] = deltarho / rho;
+        deltaN.push_back(tmp);
+
+        tmp[1] = Phi;
+        phiN.push_back(tmp);
+
+        tmp[1] = Psi;
+        psiN.push_back(tmp);
+
+        tmp[1] = v;
+        vN.push_back(tmp);
+
+        tmp[1] = Psi - a * H * v / (rho + P);
+        R.push_back(tmp);
+
+        tmp[1] = boundary;
+        Boundary.push_back(tmp);
+
+        tmp[1] = Pi_s;
+        Pi.push_back(tmp);
+
+        tmp[1] = LaplPi;
+        Lapl_Pi.push_back(tmp);
+
+
+        tmp[1] = deltarho_C / rho;
+        deltaC.push_back(tmp);
+
+        tmp[1] = (dNdt - N[jt][2]) / N[jt][2];
+        dNdttab.push_back(tmp);
+
+    }
+    //outfile.close();
+    //outfileBub.close();
+}
+
+
+// time of horizon reentry of scale k
+#endif
+double findtk(double k, double tkmax, vector<vector<double> > &at, vector<vector<double> > &Ht) {
+    vector<vector<double> > aH;
+    vector<double> tmp(2);
+    for (int jt = 0; jt < at.size(); jt++) {
+        if (at[jt][0] > tkmax) {
+            if (at[jt][1]*Ht[jt][1] < k) {
+                return at[jt][0];
+            }
+        }
+    }
+    return at[at.size()-2][0];
+}
+
+// expected number of bubbles in sphere of radius 1/k
+vector<vector<double> > Nbark(function<double(double)> Gamma, const double k, vector<vector<double> > &Ft, vector<vector<double> > &taut, vector<vector<double> > &at) {
+    const double dt = at[1][0] - at[0][0];
+    const double kap = 1.0 / k;
+
+    double t, Np, N = 0.0, dNdt = 0.0;
+    // RECENTRED moments T_m = sum_{j<=jt} g_j (tau_jt - tau_j)^m about the
+    // current row's conformal time, for the same reason as in
+    // averageevolution: the raw expansion in powers of tau is catastrophically
+    // ill-conditioned when |tau| is large, which is what findtrange's widened
+    // probe windows produce at beta/H* <= 3. The expected count is then
+    //   N = 4pi/3 dt [ sum_j g_j (kap + tau - tau_j)^3 - trapezoid ends ]
+    // with kap = 1/k, evaluated from T_m without ever forming powers of tau.
+    double T0 = 0., T1 = 0., T2 = 0., T3 = 0.;
+    double D0 = 0., g0v = 0.;   // distance to row 0, and row 0's g, for the end correction
+    int jN = 0; bool Nfrozen = false;
+    vector<double> tmp(3);
+    vector<vector<double> > Nt;
+    for (int jt = 0; jt < at.size(); jt++) {
+        t = at[jt][0];
+
+        Np = N;
+        if (!Nfrozen) {
+            if (jt > 0) {
+                // advance the centre from row jt-1 to row jt. The increment is
+                // reconstructed bit-exactly from the stored background: row jt
+                // holds the post-update a of step jt-1, and averageevolution
+                // advanced tau by dt/a with exactly that a. Differencing the
+                // stored tau values instead would lose everything to round-off
+                // at deep windows, where |tau| reaches e^{|tmin|}.
+                double dtau = dt / at[jt][1];
+                T3 += dtau * (3.0 * T2 + dtau * (3.0 * T1 + dtau * T0));
+                T2 += dtau * (2.0 * T1 + dtau * T0);
+                T1 += dtau * T0;
+                D0 += dtau;
+            }
+            while (jN <= jt && jN < (int)taut.size()) {
+                double gj = Gamma(taut[jN][0]) * pow(at[jN][1], 3.0);
+                if (jN == 0) { g0v = gj; }
+                T0 += gj;   // this row's bubble sits exactly at the centre
+                jN++;
+            }
+            double gN = Gamma(taut[jt][0]) * pow(at[jt][1], 3.0);
+            // full sums of g_j (kap + tau - tau_j)^p over j <= jt
+            double cub  = T3 + kap * (3.0 * T2 + kap * (3.0 * T1 + kap * T0));
+            double quad = T2 + kap * (2.0 * T1 + kap * T0);
+            // trapezoid end corrections: half the first row at offset D0 from
+            // the centre, half the current row at offset zero
+            double w0 = kap + D0;
+            N = 4.0 * PI / 3.0 * dt * (cub - 0.5 * (g0v * w0 * w0 * w0 + gN * kap * kap * kap));
+            dNdt = 4.0 * PI / 3.0 * Gamma(t) * pow(at[jt][1] / k, 3.0)
+                 + 4.0 * PI * dt * (quad - gN * kap * kap) / at[jt][1];
+            if (!std::isfinite(N) || N > 1e7) { N = 1e7; Nfrozen = true; } // clamp: a huge/overflowed count means percolation is complete, mean-field F->0
+            if (!std::isfinite(dNdt)) { dNdt = 0.; }
+        }
+        else { dNdt = 0.; } // frozen: only reached through N >= J checks
+        
+        tmp[0] = t;
+        tmp[1] = N;
+        tmp[2] = dNdt;
+        Nt.push_back(tmp);
+    }
+
+    return Nt;
+}
+
+
+// ============================================================================
+// Global k-INDEPENDENT bubble catalogue.
+//
+// Nucleate bubbles as a homogeneous Poisson process in a FIXED comoving ball of
+// radius Rmax (independent of any patch scale k). At timestep jt the expected
+// number in the whole ball is
+//     lambda[jt] = dt * Gamma(taut[jt]) * a[jt]^3 * V_max ,   V_max = (4pi/3) Rmax^3,
+// i.e. the pure nucleation rate (the leading, 1/k^3 -> Rmax^3, term of Nbark's
+// dN/dt) times the ball volume. Nucleation runs while false vacuum remains
+// (rhoVt > rhoVcut), exactly as the production sampler. Each bubble is drawn
+// uniformly in VOLUME, d = Rmax * u^{1/3}, u ~ U(0,1) (pdf ~ d^2), at conformal
+// nucleation time eta_nuc = taut[jt].
+//
+// The outside-entering "second term" of Nbark is NOT sampled here: it is a
+// fixed-patch reparameterization of the SAME homogeneous process. Feeding this
+// catalogue's (eta_nuc, d) list to rhoevolutionNG_new's histin path, which
+// derives per-k sphere-entry time eta_entry = eta_nuc + max(0, d - 1/k),
+// reproduces both the inside and the outside-entering populations of any patch
+// of radius 1/k <= Rmax. Because sampling is k-independent, the SAME catalogue
+// evolved at different k is ONE physical realization across nested radii.
+//
+// Row format {eta_nuc, d} matches exactly the immutable history object consumed
+// by the histin replay path (see rhoevolutionNG_new).
+// ============================================================================
+std::vector<std::vector<double> > sample_global_catalogue(
+        function<double(double)> Gamma, const double Rmax,
+        vector<vector<double> >& taut, vector<vector<double> >& at,
+        vector<vector<double> >& rhoVt, rgen& mt, int jt_nuc_max) {
+    const double dt = at[1][0] - at[0][0];
+    const double rhoVcut = 1e-10 * rhoVt[0][1];
+    const double Vmax = 4.0 * PI / 3.0 * pow(Rmax, 3.0);
+    // jt_nuc_max (>0): stop nucleating after this timestep. This is a SPEED knob only:
+    // bubbles nucleating that late enter every patch after its J-cap is already full, so
+    // they are always dropped by the evolver; excluding them leaves the first-J set exact.
+    // It MUST be validated (max nucleation index of inserted bubbles < jt_nuc_max). -1 = full.
+    int jt_end = (int)at.size();
+    if (jt_nuc_max > 0 && jt_nuc_max < jt_end) jt_end = jt_nuc_max;
+    std::vector<std::vector<double> > cat;
+    for (int jt = 1; jt < jt_end; jt++) {
+        if (rhoVt[jt][1] <= rhoVcut) break; // false vacuum gone: nucleation off (as in production)
+        double lambda = dt * Gamma(taut[jt][0]) * pow(at[jt][1], 3.0) * Vmax;
+        if (!(lambda > 0.0)) continue;
+        poisson_distribution<int> pois(lambda);
+        int n = pois(mt);
+        for (int b = 0; b < n; b++) {
+            double u = randomreal(0.0, 1.0, mt);
+            double d = Rmax * cbrt(u);                 // uniform in volume, pdf ~ d^2
+            cat.push_back(std::vector<double>{ taut[jt][1], d }); // (eta_nuc, d)
+        }
+    }
+    return cat;
+}
+
+
+// computes the characteristic bubble radius
+double Rstar(function<double(double)> Gamma, vector<vector<double> > &Ft, vector<vector<double> > &at, double tp) {
+    const double dt = at[1][0] - at[0][0];
+    
+    int jt = 0;
+    double Rstar = 0.0;
+    while (at[jt][0] < tp) {
+        Rstar += dt*Ft[jt][1]*Gamma(at[jt][0])*pow(at[jt][1],3.0);
+        jt++;
+    }
+    Rstar += (tp - at[jt-1][0])*Ft[jt][1]*Gamma(at[jt][0])*pow(at[jt][1],3.0);
+    Rstar = pow(Rstar/pow(at[jt-1][1] + (tp - at[jt-1][0])*(at[jt][1]-at[jt-1][1]),3.0), -1.0/3.0);
+    return Rstar;
+}
+
+
+// finds the time range where the computation should be performed
+vector<double> findtrange(function<double(double)> Gamma, double Nbarmin, double Fmin) {
+    vector<double> trange(2);
+    vector<vector<double> > Ft, taut, at, Ht, rhoRt, rhoVt, ttau;
+    vector<double> tmp(2);
+
+    double dt = 0.001;
+    double tprobemin = -3.0;
+    double tprobemax = 3.0;
+    double root_tmin_prev = numeric_limits<double>::quiet_NaN();
+    double root_tp_prev = numeric_limits<double>::quiet_NaN();
+    const double tol = 1e-3;         // matches the bisection resolution dt
+    const double max_half_width = 64.0;
+
+    // Nbar(t) and F(t) are both integrated FROM the probe window's own start,
+    // so Nbar(tprobemin)=0 by construction and can never itself signal whether
+    // the window started early enough: what must be checked is whether the
+    // computed ROOT has converged as the window is widened. A fixed [-3,3]
+    // window silently returns a root close to -3 for slow transitions
+    // (beta/H* <~ 4), where the true crossing lies well before -3 (down to
+    // -7.3 at beta/H*=2); the root only stabilises once the window is wide
+    // enough that extending it further leaves Nbar(t)/F(t) unchanged.
+    while (true) {
+        // averageevolution APPENDS to these vectors rather than resetting them,
+        // so they must be cleared before every retry or stale rows from the
+        // previous (narrower) window corrupt the new one.
+        Ft.clear(); taut.clear(); ttau.clear(); at.clear();
+        Ht.clear(); rhoRt.clear(); rhoVt.clear();
+
+        int jtmax = (int) round((tprobemax - tprobemin)/dt);
+        tmp = averageevolution(Gamma, tprobemin, jtmax, dt, Ft, taut, ttau, at, Ht, rhoRt, rhoVt);
+
+        double kmax = tmp[0];
+        vector<vector<double> > Nk = Nbark(Gamma, kmax, Ft, taut, at);
+
+        vector<vector<double> > Nt(jtmax, vector<double> (2,0.0));
+        for (int jt = 0; jt < jtmax; jt++) {
+            Nt[jt][0] = Nk[jt][0];
+            Nt[jt][1] = Nk[jt][1];
+        }
+
+        vector<vector<double> > Tt(jtmax, vector<double> (2,0.0));
+        for (int jt = 0; jt < jtmax; jt++) {
+            Tt[jt][0] = Ft[jt][0];
+            Tt[jt][1] = 1-Ft[jt][1];
+        }
+
+        double root_tmin = findrootG(Nbarmin, dt, Nt);
+        double root_tp = findrootG(1.0-Fmin, dt, Tt);
+
+        bool tmin_converged = isfinite(root_tmin_prev) && fabs(root_tmin - root_tmin_prev) < tol;
+        bool tp_converged = isfinite(root_tp_prev) && fabs(root_tp - root_tp_prev) < tol;
+
+        if (tmin_converged && tp_converged) {
+            trange[0] = root_tmin;
+            trange[1] = root_tp;
+            break;
+        }
+        if (fabs(tprobemin) > max_half_width || tprobemax > max_half_width) {
+            throw runtime_error(
+                "findtrange: probe window failed to converge within the safety "
+                "cap (|t| <= " + to_string(max_half_width) + "); the background "
+                "may be numerically unstable at this beta, or Nbarmin/Fmin need "
+                "adjusting.");
+        }
+        root_tmin_prev = root_tmin;
+        root_tp_prev = root_tp;
+        if (!tmin_converged) tprobemin *= 2.0;
+        if (!tp_converged) tprobemax *= 2.0;
+    }
+
+    return trange;
+}
+
+// the false vacuum fraction neglecting the first J bubbles - 2d integral - modified precision of integration over pd
+vector<vector<double>> Fk2(vector<vector<double>>& Nk, vector<vector<vector<double>>>& pd, const double k, int J, vector<vector<double>>& taut)
+{
+    const int dd_prec = 1; // determines how precisely pd is probed, make sure it's a divisor of jdmax (defined in main)
+    const double dt = taut[1][0] - taut[0][0];
+    const double dd = dd_prec * (pd[0][1][0] - pd[0][0][0]);
+
+    double t, tau, tauj, Nt, t_jc;
+    vector<double> tmp(2);
+    vector<vector<double> > F;
+    bool jc_reached = 0;
+    bool Fk_saturated = 0; // once exp(-Nt) underflows, F stays 0: skip the expensive double sum
+    for (int jt = 0; jt < taut.size(); jt++) {
+        tau = taut[jt][1];
+        t = taut[jt][0];
+
+        // integrate the region where Nbark > J
+        Nt = 0.0;
+        if (Fk_saturated) {
+            Nt = 1000.0; // F = exp(-Nt) = 0 to double precision, and Nt is monotonic
+        }
+        else if (jc_reached == 0) {
+            if (Nk[jt][1] >= J) {
+                jc_reached = 1;
+                t_jc = jt;
+            }
+        }
+        else {
+            for (int j = t_jc; j < jt; j++) {
+                if (pd[j].empty()) { continue; }
+                if (Nt > 47.) { break; } // F = exp(-Nt) is already zero to double precision
+                tauj = taut[j][1];
+                for (int jd = 0; jd < pd[0].size(); jd += dd_prec) {
+                    Nt += dt * dd * Nk[j][2] * pd[j][jd][2] * Vfrac(radius(tau, tauj), pd[j][jd][0], k);
+                }
+            }
+            if (!std::isfinite(Nt) || Nt > 46.0 || (jt < (int)pd.size() && pd[jt].empty())) { Nt = 1000.0; Fk_saturated = 1; } // F=exp(-Nt)=0 at percolation; guard against inf*0=nan from overflowed dN/dt
+        }
+
+        tmp[0] = t;
+        tmp[1] = exp(-Nt);
+        F.push_back(tmp);
+    }
+    return F;
+}
+
+// the evolution of wall gamma factor (times sigma) before collision obtained by solving (2.5) from 2305.04924
+// we approximate the \sqrt(1-1/gamma^2) term by 1, since it's only relevant for R~R_H, when gamma >> 1
+// we additionally assume P_{fric} << \Delta V and we set \Delta V to 1 for the purpose of computing gamma*sigma
+vector<vector<double>> gamma_w_fun(vector<vector<double>>& taut, vector<vector<double>>& at, vector<vector<double>>& Ht, const double rhoV0, const int jtn_cut)
+{
+    // flat table: gamma_w_vec[jt_n][jt - jt_n] = sigma*gamma of an uncollided wall
+    vector<vector<double>> gamma_w_vec;
+    double gamma, dR, R_n;
+    int jt_row_end = ((int)taut.size() < jtn_cut + 51) ? (int)taut.size() : (jtn_cut + 51);
+    for (int jt_n = 0; jt_n < (int)taut.size() - 2; jt_n++) {
+        if (jt_n > jtn_cut) { gamma_w_vec.push_back(vector<double>()); continue; }
+        vector<double> row;
+        row.reserve(jt_row_end - jt_n);
+        row.push_back(0.); // R(t_n;t_n) = 0
+        gamma = rhoV0 * radius(taut[jt_n + 1][1], taut[jt_n][1]) * at[jt_n + 1][1] / 2.;
+        row.push_back(gamma);
+        for (int jt = jt_n + 2; jt < jt_row_end; jt++) {
+            dR = taut[jt][1] - taut[jt - 1][1];
+            R_n = radius(taut[jt][1], taut[jt_n][1]);
+            gamma += dR * (at[jt][1] * rhoV0 - (2 * gamma / R_n) * (1 + 3 * R_n * at[jt][1] * Ht[jt][1] / 2));
+            row.push_back(gamma);
+        }
+        gamma_w_vec.push_back(std::move(row));
+    }
+    // last two nucleation times, kept for index alignment
+    vector<double> row1;
+    row1.push_back(0.);
+    row1.push_back(rhoV0 * radius(taut[taut.size() - 1][1], taut[taut.size() - 2][1]) * at[taut.size() - 1][1] / 2.);
+    gamma_w_vec.push_back(std::move(row1));
+    gamma_w_vec.push_back(vector<double>(1, 0.));
+    return gamma_w_vec;
+}
+
+// gamma(jtmax, jtn, jtc), where jtc represents the collision time and jtmax gives the t at which gamma is measured
+vector<double> gamma_c_at_t(const int jtmax, const int jtn, vector<vector<double>>& taut, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& gamma_w_vec)
+{
+    vector<double> gamma_c;
+    double gamma, gamma0, dR, R_n;
+
+    // gamma_c.push_back(0.); // no collision happens at t_c = t_n
+
+    // the uncollided-wall table gamma_w_vec[jtn] is only stored over a finite window (and is
+    // empty past the transition). Clamp jtmax to that window so we never index outside it, e.g.
+    // when j_c is only reached after nucleation has ended (very small L / large J).
+    const int gwsz = (int)gamma_w_vec[jtn].size();
+    if (gwsz <= 1) { return gamma_c; } // no uncollided wall stored for this nucleation time: no fragments
+    int jtcap = jtmax;
+    if (jtcap - jtn > gwsz - 1) { jtcap = jtn + gwsz - 1; }
+
+    // all collision fragments share the same per-step decay factor, so
+    // gamma_c(jtc) = gamma_free(jtc) * Prod_{jt = jtc+1}^{jtmax} f(jt): one backward sweep
+    gamma_c.assign(jtcap > jtn ? jtcap - jtn : 0, 0.);
+    double P = 1.0;
+    for (int jtc = jtcap; jtc >= jtn + 1; jtc--) {
+        gamma_c[jtc - jtn - 1] = gamma_w_vec[jtn][jtc - jtn] * P;
+        dR = taut[jtc][1] - taut[jtc - 1][1];
+        R_n = radius(taut[jtc][1], taut[jtn][1]);
+        P *= (1. - dR * (2. / R_n) * (1 + 3 * R_n * at[jtc][1] * Ht[jtc][1] / 2));
+    }
+
+    return gamma_c;
+}
+
+// compute the evolution of the boundary term sourced by j>J bubbles
+vector<vector<double>> boundary_term_fun(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut, vector<vector<double>>& Ft, vector<vector<double>>& gamma_w_vec)
+{
+    vector<vector<double>> boundary_vec(taut.size());
+    vector<double> tmp(2);
+    double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
+    double gamma0, dR;
+    double dt = taut[1][0] - taut[0][0];
+    double energy_sum;
+    vector<vector<double> > dF;
+
+    tmp[0] = Ft[0][0];
+    tmp[1] = 0;
+    dF.push_back(tmp);
+
+    for (int jtF = 1; jtF < Ft.size(); jtF++) {
+        tmp[0] = Ft[jtF][0];
+        tmp[1] = Ft[jtF][1] - Ft[jtF - 1][1];
+        dF.push_back(tmp);
+    }
+
+    // boundary term = 0 before J = j_c is reached
+    tmp[1] = 0;
+    int jt = 0;
+    while (Nk[jt][1] < J) {
+        tmp[0] = Nk[jt][0];
+        boundary_vec[jt] = tmp;
+        jt++;
+    }
+    int jt0 = jt; // point to the start of approximation
+
+    // initialize the rest of boundary_vec with 0's
+    while (jt < taut.size()) {
+        tmp[0] = Nk[jt][0];
+        boundary_vec[jt] = tmp;
+        jt++;
+    }
+
+    // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
+    // when the nucleation time remains fixed
+    vector<double> gamma_w_c;
+    double S_c = 0.;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) {
+        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int i0 = 0; i0 < (int)gamma_w_c.size(); i0++) { S_c += gamma_w_c[i0] * dF[jt_n + i0 + 1][1]; }
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+        Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        //jt = jt0 gives 0 bc R(t, t_*) = 0
+        for (jt = jt0 + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            if (Rtt0 <= 2. / k) { // Theta function
+                boundary_vec[jt][1] += 3 * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 2.0)) * Rtt0 * (2. / k - Rtt0) * dt * (Rttn + Rt0tn) * (2. / k + Rttn + Rt0tn) * GA3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+            }
+            else {
+                ; // outside the kernel support: no contribution
+            }
+        }
+    }
+
+
+
+    return boundary_vec;
+}
+
+// compute the evolution of the laplacian of the anisotropic stress sourced by j>J bubbles
+vector<vector<double>> LaplPi_term_fun(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut, vector<vector<double>>& Ft, vector<vector<double>>& gamma_w_vec)
+{
+    vector<vector<double>> LaplPi_vec(taut.size());
+    vector<double> tmp(2);
+    double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
+    double gamma0, dR;
+    double dt = taut[1][0] - taut[0][0];
+    double energy_sum;
+    vector<vector<double> > dF;
+
+    tmp[0] = Ft[0][0];
+    tmp[1] = 0;
+    dF.push_back(tmp);
+
+    for (int jtF = 1; jtF < Ft.size(); jtF++) {
+        tmp[0] = Ft[jtF][0];
+        tmp[1] = Ft[jtF][1] - Ft[jtF - 1][1];
+        dF.push_back(tmp);
+    }
+
+    // LaplPi term = 0 before J = j_c is reached
+    tmp[1] = 0;
+    int jt = 0;
+    while (Nk[jt][1] < J) {
+        tmp[0] = Nk[jt][0];
+        LaplPi_vec[jt] = tmp;
+        jt++;
+    }
+    int jt0 = jt; // point to the start of approximation
+
+    // initialize the rest of LaplPi_vec with 0's
+    while (jt < taut.size()) {
+        tmp[0] = Nk[jt][0];
+        LaplPi_vec[jt] = tmp;
+        jt++;
+    }
+
+    // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
+    // when the nucleation time remains fixed
+    vector<double> gamma_w_c;
+    double S_c = 0.;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) {
+        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int i0 = 0; i0 < (int)gamma_w_c.size(); i0++) { S_c += gamma_w_c[i0] * dF[jt_n + i0 + 1][1]; }
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+        Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        //jt = jt0 gives 0 bc R(t, t_*) = 0
+        for (jt = jt0 + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            if (Rtt0 <= 2 / k) { // walls still crossing the patch surface
+                LaplPi_vec[jt][1] += 3 * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 1.0)) * GA3n * (1. / Rttn) * (1./6.) * Rtt0 * Rtt0 * dt * pow(Rttn + Rt0tn, 2.0) * (6. * pow(k, -2.0) + 6. * Rt0tn / k - Rtt0 * (Rttn + Rt0tn)) * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+            }
+            else { // walls swept past the patch: enclosing-population contribution (continuous at Rtt0 = 2/k)
+                LaplPi_vec[jt][1] += 4. * PI / (at[jt][1] * Rttn) * pow(Rt0tn + 1. / k, 3.0) * dt * GA3n * energy_sum;
+            }
+        }
+    }
+
+
+
+    return LaplPi_vec;
+}
+
+// compute the evolution of the scalar velocity potential term sourced by j>J bubbles
+vector<vector<double>> v_term_fun(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut, vector<vector<double>>& Ft, vector<vector<double>>& gamma_w_vec)
+{
+    vector<vector<double>> v_vec(taut.size());
+    vector<double> tmp(2);
+    double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
+    double gamma0, dR;
+    double dt = taut[1][0] - taut[0][0];
+    double energy_sum;
+    vector<vector<double> > dF;
+
+    tmp[0] = Ft[0][0];
+    tmp[1] = 0;
+    dF.push_back(tmp);
+
+    for (int jtF = 1; jtF < Ft.size(); jtF++) {
+        tmp[0] = Ft[jtF][0];
+        tmp[1] = Ft[jtF][1] - Ft[jtF - 1][1];
+        dF.push_back(tmp);
+    }
+
+    // v = 0 before J = j_c is reached
+    tmp[1] = 0;
+    int jt = 0;
+    while (Nk[jt][1] < J) {
+        tmp[0] = Nk[jt][0];
+        v_vec[jt] = tmp;
+        jt++;
+    }
+    int jt0 = jt; // point to the start of approximation
+
+    // initialize the rest of boundary_vec with 0's
+    while (jt < taut.size()) {
+        tmp[0] = Nk[jt][0];
+        v_vec[jt] = tmp;
+        jt++;
+    }
+
+    // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
+    // when the nucleation time remains fixed
+    vector<double> gamma_w_c;
+    double S_c = 0.;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) { //loop over nucleation times before bubble j_c nucleates
+        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int i0 = 0; i0 < (int)gamma_w_c.size(); i0++) { S_c += gamma_w_c[i0] * dF[jt_n + i0 + 1][1]; }
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+        Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        //jt = jt0 gives 0 bc R(t, t_*) = 0
+        for (jt = jt0 + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            if (Rtt0 <= 2 / k) { // walls still crossing the patch surface
+                v_vec[jt][1] -= PI * k / (24 * at[jt][1]) * pow(Rtt0, 3.0) * ( (3. * Rttn + Rt0tn) * (6. + k * Rt0tn * (6. + k * Rt0tn)) - (Rttn + 3. * Rt0tn) * k * k * Rttn * Rttn ) * dt * GA3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+            }
+            else { // walls swept past the patch: enclosed volume fraction is 1 (continuous at Rtt0 = 2/k)
+                v_vec[jt][1] -= 4. * PI / (3. * at[jt][1]) * (pow(Rttn, 3.0) - pow(Rt0tn + 1. / k, 3.0)) * dt * GA3n * energy_sum;
+            }
+        }
+    }
+
+    for (int jt_n = jt0; jt_n < taut.size(); jt_n++) { // loop over times after bubble j_c is nucleated
+        if (gamma_w_vec[jt_n].empty()) { break; } // no nucleation once the false vacuum is gone
+        S_c = 0.;
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
+        for (jt = jt_n + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            v_vec[jt][1] -= 4. * PI / (3. * at[jt][1]) * pow(Rttn, 3.0) * dt * GA3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+        }
+    }
+
+    return v_vec;
+}
+
+// compute the evolution of the anisotropic stress scalar potential sourced by j>J bubbles
+vector<vector<double>> Pi_term_fun(function<double(double)> Gamma, const double k, int J, vector<vector<double>>& Nk, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& taut, vector<vector<double>>& Ft, vector<vector<double>>& gamma_w_vec)
+{
+    vector<vector<double>> Pi_vec(taut.size());
+    vector<double> tmp(2);
+    double Rtt0, Rttn, Rt0tn; // R(t; t_*), R(t; t_n), R(t_*; t_n)
+    double gamma0, dR;
+    double dt = taut[1][0] - taut[0][0];
+    double energy_sum;
+    vector<vector<double> > dF;
+
+    tmp[0] = Ft[0][0];
+    tmp[1] = 0;
+    dF.push_back(tmp);
+
+    for (int jtF = 1; jtF < Ft.size(); jtF++) {
+        tmp[0] = Ft[jtF][0];
+        tmp[1] = Ft[jtF][1] - Ft[jtF - 1][1];
+        dF.push_back(tmp);
+    }
+
+    // v = 0 before J = j_c is reached
+    tmp[1] = 0;
+    int jt = 0;
+    while (Nk[jt][1] < J) {
+        tmp[0] = Nk[jt][0];
+        Pi_vec[jt] = tmp;
+        jt++;
+    }
+    int jt0 = jt; // point to the start of approximation
+
+    // initialize the rest of boundary_vec with 0's
+    while (jt < taut.size()) {
+        tmp[0] = Nk[jt][0];
+        Pi_vec[jt] = tmp;
+        jt++;
+    }
+
+
+    // it is better to perform large loop over the nucleation time since it's easier to control the evolution of Lorentz factor
+    // when the nucleation time remains fixed
+    vector<double> gamma_w_c;
+    double S_c = 0.;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) { //loop over nucleation times before bubble j_c nucleates
+        gamma_w_c = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec); // gamma(t_*, t_n, t_n < t_c <= t_*)[jtc] (jtc = 0 for t_c = t_n + dt or jt_n + 1)
+        S_c = 0.;
+        for (int i0 = 0; i0 < (int)gamma_w_c.size(); i0++) { S_c += gamma_w_c[i0] * dF[jt_n + i0 + 1][1]; }
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+        Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+
+        //jt = jt0 gives 0 bc R(t, t_*) = 0
+        for (jt = jt0 + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            if (Rtt0 <= 2 / k) { // walls still crossing the patch surface
+                Pi_vec[jt][1] += PI * k / (960 * at[jt][1]) * pow(Rtt0, 4.0) * (24. * (1. + k * Rt0tn) * (5. * Rttn + 4. * Rt0tn + Rt0tn * Rt0tn / Rttn) - k * k * (Rttn + Rt0tn) * (5. * Rttn * Rttn + 15. * Rttn * Rt0tn - 25. * Rt0tn * Rt0tn + 3. * pow(Rt0tn, 3.0) / Rttn) - 2. * k * k * pow(Rt0tn, 3.0) * (5. * Rttn - 3. * Rt0tn) / Rttn) * dt * GA3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time; the last bracket term makes this the exact position integral of the crossing kernel
+            }
+            else { // walls swept past the patch: enclosing population still sources Pi via the nonlocal projection (continuous at Rtt0 = 2/k)
+                const double dstar = Rt0tn + 1. / k;
+                Pi_vec[jt][1] += 2. * PI / (15. * at[jt][1] * Rttn) * (2. * pow(Rttn, 5.0) - pow(dstar, 3.0) * (5. * Rttn * Rttn - 3. * dstar * dstar - 3. / (k * k))) * dt * GA3n * energy_sum;
+            }
+        }
+    }
+
+    for (int jt_n = jt0; jt_n < taut.size(); jt_n++) { // loop over times after bubble j_c is nucleated
+        if (gamma_w_vec[jt_n].empty()) { break; } // no nucleation once the false vacuum is gone
+        S_c = 0.;
+        const double GA3n = Gamma(taut[jt_n][0]) * pow(at[jt_n][1], 3.0);
+
+        for (jt = jt_n + 1; jt < taut.size(); jt++) {
+
+            dR = taut[jt][1] - taut[jt - 1][1];
+            Rttn = radius(taut[jt][1], taut[jt_n][1]);
+            S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+            if (Ft[jt][1] > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+                S_c += gamma_w_vec[jt_n][jt - jt_n] * dF[jt][1];
+            }
+            energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Ft[jt][1] * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+
+            Pi_vec[jt][1] += 4. * PI / (15. * at[jt][1]) * pow(Rttn, 4.0) * dt * GA3n * energy_sum; // power of a is due to integration over the cosmic (not conformal) time
+        }
+    }
+
+    return Pi_vec;
+}
+
+// CDF of nucleation distances
+vector<vector<vector<double> > > ddist(function<double(double)> Gamma, const double k, int jdmax, vector<vector<double> > &Ft, vector<vector<double> > &taut, vector<vector<double> > &at, vector<vector<double> > &ttau) {
+
+    const double dt = at[1][0] - at[0][0];
+    vector<vector<double> > Nk = Nbark(Gamma, k, Ft, taut, at);
+
+    double dmax = 1.0 / k + radius(taut[taut.size() - 1][1], taut[0][1]);
+    // double dd = dmax / (1.0 * (jdmax - 1));
+    int Nd_inside_patch = (int)(1. / (k * dmax) * (jdmax-1)) + 1; // # of steps in d between 0 and 1/k, in order to hit it exactly
+    double dd = (1.0 / k) / Nd_inside_patch;
+    cout << "Nd_inside_patch = " << Nd_inside_patch << endl;
+
+    double tau_n, t_n, a_n, d, p, ptot;
+    vector<vector<double> > tmp(jdmax, vector<double>(3));
+    vector<vector<vector<double> > > Cd(taut.size()); // rows filled only while nucleation is possible
+    for (int jt = 0; jt < taut.size(); jt++) {
+
+        if (jt > 0 && Ft[jt][1] < 1e-12) { // nucleation impossible: row stays empty
+            continue;
+        }
+
+        ptot = 0.0;
+        for (int jd = 0; jd < jdmax; jd++) {
+            d = dd * jd;
+
+            p = 0.;
+            // distribution for bubbles nucleating at jt
+            if (1.0 / k  >= d) {
+                p = 4.0 * PI * Gamma(taut[jt][0]) * pow(at[jt][1], 3.0) * pow(d, 2.0) / Nk[jt][2];
+            }
+            // distribution for bubbles entering our volume at jt from outside
+            else if ((1.0 / k) + radius(taut[jt][1], taut[0][1]) > d) {
+                tau_n = taut[jt][1] + 1. / k - d; // (conformal) nucleation time of a bubble nucleating at distance d and reaching V(k) at jt
+                t_n = findrootG(tau_n,taut[1][0] - taut[0][0], taut); // cosmic nucleation time
+                a_n = interpolate(t_n, at); 
+                p = 4.0 * PI * Gamma(t_n) * (pow(a_n, 4.0) / at[jt][1]) * pow(d, 2.0) / Nk[jt][2]; // be careful with integrating \delta(R(t;t_n))
+            }
+            ptot += p;
+            tmp[jd][0] = d;
+            tmp[jd][1] = dd * ptot;
+            tmp[jd][2] = p;
+        }
+        Cd[jt] = tmp;
+    }
+    return Cd;
+}
+
+// volume of intersection of two bubbles separated by distance d
+double Vint(double d, double R, double r) {
+    if (R+r > d && abs(R-r) < d) {
+        return PI*pow(R+r-d,2.0)*(d*d + 2.0*d*r - 3.0*r*r + 2.0*d*R + 6.0*r*R - 3.0*R*R)/(12.0*d);
+    }
+    if (R+r > d && R-r >= d) {
+        return 4.0*PI/3.0*pow(r,3.0);
+    }
+    if (R+r > d && r-R >= d) {
+        return 4.0*PI/3.0*pow(R,3.0);
+    }
+    return 0.0;
+}
+
+double Vfrac(double rj, double dj, double k) {
+    double Vk = 4.0*PI/3.0*pow(k,-3.0);
+    return Vint(dj, max(0.0,dj-1.0/k)+rj, 1.0/k)/Vk;
+}
+
+double dArea(double rj, double dj, double k)
+{
+    double R = rj + max(0., dj - 1. / k);
+    if (dj >= abs(R - 1. / k)) {
+        return (3. / 4.) * (pow(k, 3.0) / dj) * (dj * dj - R * R - pow(k, -2.0));
+    }
+    else
+        return 0;
+}
+
+
+// surface area of a bubble within a patch
+double Sint2(double d, double R, double k) {
+    if (R + 1./k > d && abs(R - 1./k) < d) {
+        return PI*R*(pow(k,-2.0)-pow(R-d,2.0))/d;
+    }
+    if (R-1./k >= d) { // whole patch is inside the bubble
+        return 0.0;
+    }
+    if (1./k-R >= d) { // bubble fully inside
+        return 4.0 * PI * pow(R, 2.0);
+    }
+    return 0.0;
+}
+
+// compute the radius of bubble including the effect of perturbations
+double radius_pert(double tau, double taun, int jt, int jtn, vector<vector<double> > &phi, vector<vector<double> >& at) {
+    double R = -1.0;
+    double dt = at[1][0] - at[0][0];
+    if (tau >= taun)
+        R = tau - taun;
+    for (int i = jtn; i < jt; i++) {
+        R += 2. * phi[i][1] * dt/at[jt][1];
+    }
+    return R;
+}
+
+// compute (rho + p)v averaged over infinite volume of the Universe
+void avgv(function<double(double)> Gamma, vector<vector<double>>& Ft, vector<vector<double>>& taut, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& rhoRt, vector<vector<double> >& gamma_w_vec, vector<vector<double>>& avgvt)
+{
+    const double dt = at[1][0] - at[0][0];
+
+    vector<double> tmp(2);
+    vector<vector<double> > puncol; // probability of having uncollided wall fragment
+    
+    tmp[0] = at[0][0];
+    tmp[1] = 0.0;
+    avgvt.push_back(tmp);
+
+    tmp[1] = 1.0;
+    puncol.push_back(tmp);
+    for (int i = 1; i < Ft.size(); i++) {
+        tmp[0] = Ft[i][0];
+        // tmp[1] = -Ft[i][1] * log(Ft[i][1]) / (1 - Ft[i][1]); // assuming Poisson distribution
+        tmp[1] = (Ft[i][1] + Ft[i-1][1])/2.;
+        puncol.push_back(tmp);
+        //cout << tmp[0] << "   " << tmp[1] << "   " << Ft[i][1] << endl;
+    }
+    double v;
+    double siggam, R_n, dR;
+    vector<double> Sav(at.size(), 0.);
+    int nrows = 0;
+    while (nrows < (int)gamma_w_vec.size() && !gamma_w_vec[nrows].empty()) { nrows++; }
+    vector<double> GA3tab(nrows);
+    for (int it0 = 0; it0 < nrows; it0++) { GA3tab[it0] = Gamma(at[it0][0]) * pow(at[it0][1], 3.0); }
+    for (int jt = 1; jt < at.size(); jt++) {
+        v = 0.;
+
+        // loop over nucleation times
+        for (int it = 0; it < (jt < nrows ? jt : nrows); it++) {
+            dR = taut[jt][1] - taut[jt - 1][1];
+            R_n = taut[jt][1] - taut[it][1];
+            Sav[it] -= dR * (2. * Sav[it] / R_n) * (1 + 3 * R_n * at[jt][1] * Ht[jt][1] / 2);
+            if (puncol[jt][1] > 1e-10 && (jt - it) < (int)gamma_w_vec[it].size()) {
+                Sav[it] += gamma_w_vec[it][jt - it] * (puncol[jt][1] - puncol[jt - 1][1]);
+            }
+            siggam = ((jt - it) < (int)gamma_w_vec[it].size() ? gamma_w_vec[it][jt - it] * puncol[jt][1] : 0.);
+            siggam -= Sav[it];
+
+            v += dt * GA3tab[it] * siggam * pow(taut[jt][1] - taut[it][1], 3.0);
+        }
+
+        v *= -4. * PI / (3. * at[jt][1]);
+
+        tmp[0] = at[jt][0];
+        tmp[1] = v;
+        avgvt.push_back(tmp);
+    }
+}
+
+// compute Pi averaged over infinite volume of the Universe
+void avgPi(function<double(double)> Gamma, vector<vector<double>>& Ft, vector<vector<double>>& taut, vector<vector<double>>& at, vector<vector<double>>& Ht, vector<vector<double>>& rhoRt, vector<vector<double> >& gamma_w_vec, vector<vector<double>>& avgPit)
+{
+    const double dt = at[1][0] - at[0][0];
+
+    vector<double> tmp(2);
+    vector<vector<double> > puncol; // probability of having uncollided wall fragment
+
+    tmp[0] = at[0][0];
+    tmp[1] = 0.0;
+    avgPit.push_back(tmp);
+
+    tmp[1] = 1.0;
+    puncol.push_back(tmp);
+    for (int i = 1; i < Ft.size(); i++) {
+        tmp[0] = Ft[i][0];
+        tmp[1] = -Ft[i][1] * log(Ft[i][1]) / (1 - Ft[i][1]); // assuming Poisson distribution
+        tmp[1] = (Ft[i][1] + Ft[i - 1][1]) / 2.;
+        puncol.push_back(tmp);
+        //cout << tmp[0] << "   " << tmp[1] << "   " << Ft[i][1] << endl;
+    }
+    double Pi;
+    double siggam, R_n, dR;
+    vector<double> Sav(at.size(), 0.);
+    int nrows = 0;
+    while (nrows < (int)gamma_w_vec.size() && !gamma_w_vec[nrows].empty()) { nrows++; }
+    vector<double> GA3tab(nrows);
+    for (int it0 = 0; it0 < nrows; it0++) { GA3tab[it0] = Gamma(at[it0][0]) * pow(at[it0][1], 3.0); }
+    for (int jt = 1; jt < at.size(); jt++) {
+        Pi = 0.;
+
+        // loop over nucleation times
+        for (int it = 0; it < (jt < nrows ? jt : nrows); it++) {
+            dR = taut[jt][1] - taut[jt - 1][1];
+            R_n = taut[jt][1] - taut[it][1];
+            Sav[it] -= dR * (2. * Sav[it] / R_n) * (1 + 3 * R_n * at[jt][1] * Ht[jt][1] / 2);
+            if (puncol[jt][1] > 1e-10 && (jt - it) < (int)gamma_w_vec[it].size()) {
+                Sav[it] += gamma_w_vec[it][jt - it] * (puncol[jt][1] - puncol[jt - 1][1]);
+            }
+            siggam = ((jt - it) < (int)gamma_w_vec[it].size() ? gamma_w_vec[it][jt - it] * puncol[jt][1] : 0.);
+            siggam -= Sav[it];
+
+            Pi += dt * GA3tab[it] * siggam * pow(taut[jt][1] - taut[it][1], 4.0);
+        }
+
+        Pi *= 4. * PI / (15. * at[jt][1]);
+
+        tmp[0] = at[jt][0];
+        tmp[1] = Pi;
+        avgPit.push_back(tmp);
+    }
+}

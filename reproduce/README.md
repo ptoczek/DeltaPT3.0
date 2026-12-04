@@ -65,6 +65,12 @@ Known limits:
 - The bound of Lewicki, Toczek and Vaskonen (arXiv:2402.04158) drawn in `bound_treh` and
   `letter_bound_flipped` is digitised from Fig. 2 of that paper
   (`data/external/ltv2402_bound_digitised.json`).
+- The precise samples (`data/precise/`) compute the sources of the late bubbles,
+  j > J, with the ensemble-mean false-vacuum fraction. This lowers the tail of
+  delta^(C), most in scenario A at high beta/H_*, so the scenario A abundances and
+  bounds of the papers are conservative. The solver now has the option
+  `PTL_LATEHIST=3`, which uses the history's own false-vacuum fraction (see
+  `solver/README.md`). The published data were not rerun with it.
 
 ## Use of AI
 

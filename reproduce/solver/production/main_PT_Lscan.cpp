@@ -35,6 +35,9 @@
 #include <chrono>
 #include <sstream>
 #include "functions.h"
+extern int g_latehist;
+extern std::vector<double> g_GA3;
+extern const std::vector<std::vector<double> >* g_Ftbg;
 #include <thread>
 #include <atomic>
 #include <mutex>
@@ -86,6 +89,12 @@ int main(int argc, char* argv[]) {
     vector<vector<double> > Ft, taut, at, Ht, rhoRt, rhoVt, ttau;
     vector<double> tmp(2);
     tmp = averageevolution(Gamma, tmin, jtmax, dt, Ft, taut, ttau, at, Ht, rhoRt, rhoVt);
+    // PTL_LATEHIST (functions*.cpp): Gamma a^3 on the grid, as GA3n in the *_term_fun
+    // kernels, and the mean false-vacuum fraction, for the run-time late sources
+    g_GA3.resize(taut.size());
+    for (size_t j = 0; j < taut.size(); j++) { g_GA3[j] = Gamma(taut[j][0]) * pow(at[j][1], 3.0); }
+    g_Ftbg = &Ft;
+    if (g_latehist) { cout << "PTL_LATEHIST=" << g_latehist << endl; }
     const double kmax = tmp[0], tkmax = tmp[1];
 
     // end of the transition, then a safety margin (main_CL.cpp / main_extended.cpp)
@@ -551,6 +560,7 @@ int main(int argc, char* argv[]) {
         for (int i = 0; i < nk; i++) m << "k " << i << " " << kvec[i] << " " << tevec[i] << "\n";
         // CONV_TEST PATCH: mean number of explicitly treated bubbles per rung, and in the catalogue
         m << "jcut " << g_jcut << "\n";
+        if (g_latehist) { m << "latehist " << g_latehist << "\n"; } // recorded only when on, so default metadata are unchanged
         m << "jbmean_gen " << jbsum[nk] / max(1, Nsim) << "\n";
         for (int i = 0; i < nk; i++) m << "jbmean " << i << " " << jbsum[i] / max(1, Nsim) << "\n";
     }

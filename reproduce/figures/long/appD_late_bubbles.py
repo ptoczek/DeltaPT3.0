@@ -4,13 +4,13 @@ Appendix app:late_time replaces the bubbles after the first j_c by their ensembl
 evaluates the boundary flux <nabla^2 v>_L and <nabla^2 Pi>_L of these bubbles. After the
 reparametrisation by nucleation time (app:late_eta_n) every source is a double integral
 over the nucleation time eta_n and the distance d~ of the nucleation site from the centre
-of the ball of radius r = 1/k, at fixed evaluation time eta. The walls move on the null
+of the ball of radius L, at fixed evaluation time eta. The walls move on the null
 trajectory R(eta; eta_n) = eta - eta_n of Eq. (eq:Rapprox), so every limit is a straight
 line in the (d~, eta_n) plane:
 
-    r + R_n      the wall is tangent to the sphere from outside
-    |r - R_n|    tangent from inside (R_n < r) or enclosing the ball (R_n > r)
-    d~_star      = r + eta_* - eta_n, the wall reached the sphere exactly at eta_*,
+    L + R_n      the wall is tangent to the sphere from outside
+    |L - R_n|    tangent from inside (R_n < L) or enclosing the ball (R_n > L)
+    d~_star      = L + eta_* - eta_n, the wall reached the sphere exactly at eta_*,
                  Eq. (eq:d_star_def). Above this line a bubble arrived after eta_* and
                  is averaged. Below it, it is one of the first j_c bubbles.
     eta_n = eta_*   the split into recent and remnant bubbles of app:late_split.
@@ -19,11 +19,11 @@ line in the (d~, eta_n) plane:
 regions of the (d~, eta_n) plane: wall inside the ball, wall crossing the boundary (the
 support of the flux kernel), bubble enclosing the ball (hatched), wall outside the ball.
 
-(b), (c) The (d~, eta_n) plane at Delta eta = eta - eta_* below and above 2r. Each
+(b), (c) The (d~, eta_n) plane at Delta eta = eta - eta_* below and above 2L. Each
 horizontal bar is one d~ integral at fixed eta_n. For a recent bubble it spans the whole
-support, where the flux kernel changes sign on the dotted curve d~^2 = R_n^2 + r^2 and
+support, where the flux kernel changes sign on the dotted curve d~^2 = R_n^2 + L^2 and
 integrates to zero, Eq. (eq:kernels_vanish). For a remnant bubble it starts at d~_star,
-which gives the window W_k of Eqs. (eq:I_trunc_identity) and (eq:W_k_def). Above 2r the
+which gives the window W_L of Eqs. (eq:I_trunc_identity) and (eq:W_k_def). Above 2L the
 remnant bar covers the whole support again, and its left part lies in the full-overlap
 region, which feeds only <nabla^2 Pi>, Eq. (eq:Pi_rem_regime2).
 
@@ -45,8 +45,8 @@ from matplotlib.lines import Line2D
 from deltapt.files import save_figure
 from deltapt.style import apply_paper_style
 
-R = 1.0                       # ball radius r = 1/k, the unit of every axis
-DELTAS = (1.3, 2.5)           # Delta eta / r in panels (b) and (c), below and above 2r
+R = 1.0                       # ball radius L, the unit of every axis
+DELTAS = (1.3, 2.5)           # Delta eta / L in panels (b) and (c), below and above 2L
 TOP_PAD = (0.5, 0.3)          # room above the apex eta_n = eta: tag, and a label in (b)
 Y_SPAN = 3.5                  # same vertical span in both panels, equal aspect
 X_HI = 4.0
@@ -89,7 +89,7 @@ def edges(y, D):
 
 
 def cone(y):
-    """d~_star = r + eta_* - eta_n, defined below eta_*."""
+    """d~_star = L + eta_* - eta_n, defined below eta_*."""
     return R - y
 
 
@@ -142,10 +142,10 @@ def draw_domain(ax, D, ylo):
     fill(ax, y, z, np.minimum(cn, fo), below, color=C_EXP, zorder=1)
     hatch(ax, y, z, fo, y <= D)
 
-    # support edges: |r - R_n| (a V with its vertex at eta_n = eta - r) and r + R_n
+    # support edges: |L - R_n| (a V with its vertex at eta_n = eta - L) and L + R_n
     ax.plot(lo, y, color=C_EDGE, lw=1.3, zorder=4, solid_capstyle="butt")
     ax.plot(hi, y, color=C_EDGE, lw=1.3, zorder=4, solid_capstyle="butt")
-    # zero of the flux kernel inside the support, d~^2 = R_n^2 + r^2
+    # zero of the flux kernel inside the support, d~^2 = R_n^2 + L^2
     ax.plot(np.sqrt((D - y) ** 2 + R ** 2), y, color=C_ZERO, lw=1.0, ls=(0, (1.2, 1.6)),
             zorder=3)
     # past light cone of D_L at eta_*: flat inside the ball, d~_star outside it
@@ -168,10 +168,10 @@ def frame(ax, D, ylo, ylabel=True):
     ax.set_ylim(ylo, ylo + Y_SPAN)
     ax.set_aspect("equal", adjustable="box")
     ax.set_xticks([0, 1, 2, 3, 4])
-    ax.set_xticklabels([r"$0$", r"$r$", r"$2r$", r"$3r$", r"$4r$"])
+    ax.set_xticklabels([r"$0$", r"$L$", r"$2L$", r"$3L$", r"$4L$"])
     yt = [v for v in (-2.0, -1.0, 0.0, 1.0, 2.0) if ylo + 0.05 < v < D - 0.45] + [D]
-    lab = {-2.0: r"$\eta_*-2r$", -1.0: r"$\eta_*-r$", 0.0: r"$\eta_*$",
-           1.0: r"$\eta_*+r$", 2.0: r"$\eta_*+2r$"}
+    lab = {-2.0: r"$\eta_*-2L$", -1.0: r"$\eta_*-L$", 0.0: r"$\eta_*$",
+           1.0: r"$\eta_*+L$", 2.0: r"$\eta_*+2L$"}
     ax.set_yticks(yt)
     ax.set_yticklabels([lab.get(v, r"$\eta$") for v in yt])
     ax.tick_params(axis="both", which="major", length=4.0)
@@ -303,7 +303,7 @@ def draw_sketch(ax, kind, Rn, d, name):
         ua, ub = np.array([np.cos(a), np.sin(a)]), np.array([np.cos(b), np.sin(b)])
         pa = 0.5 * R * ua + 0.34 * np.array([-ua[1], ua[0]])
         pb = np.array([d, 0.0]) + (Rn + 0.36) * ub      # beyond the end of the radius
-        ax.text(pa[0], pa[1], r"$r$", ha="center", va="center", fontsize=FS_SYM,
+        ax.text(pa[0], pa[1], r"$L$", ha="center", va="center", fontsize=FS_SYM,
                 color=C_BALL, zorder=8)
         ax.text(pb[0], pb[1], r"$R_n$", ha="center", va="center", fontsize=FS_SYM,
                 color=C_WALL, zorder=8)
@@ -352,7 +352,7 @@ def main():
     for ax, (kind, Rn, d, name) in zip(axS, SKETCHES):
         draw_sketch(ax, kind, Rn, d, name)
 
-    # ---- (b) Delta eta < 2r
+    # ---- (b) Delta eta < 2L
     D = DELTAS[0]
     ylo = D + TOP_PAD[0] - Y_SPAN
     draw_domain(axB, D, ylo)
@@ -364,7 +364,7 @@ def main():
     lo, hi = edges(ym, D)
     cut(axB, cone(ym), hi, ym)
 
-    # ---- (c) Delta eta > 2r
+    # ---- (c) Delta eta > 2L
     D2 = DELTAS[1]
     ylo2 = D2 + TOP_PAD[1] - Y_SPAN
     draw_domain(axC, D2, ylo2)
@@ -424,11 +424,11 @@ def main():
     leader(axC, (1.62, 1.55), (e.x0 - 0.04, 0.5 * (e.y0 + e.y1)), C_TXT)
 
     # ---- legend of the lines
-    hs = [Line2D([], [], color=C_EDGE, lw=1.3, label=r"tangent wall, $|r-R_n|$ and $r+R_n$"),
+    hs = [Line2D([], [], color=C_EDGE, lw=1.3, label=r"tangent wall, $|L-R_n|$ and $L+R_n$"),
           Line2D([], [], color=C_CONE, lw=1.3, ls=(0, (5, 2.6)),
                  label=r"arrival at $\eta_*$, $\tilde d_\star$"),
           Line2D([], [], color=C_ZERO, lw=1.0, ls=(0, (1.2, 1.6)),
-                 label=r"flux kernel zero, $\tilde d^{\,2}=R_n^2+r^2$"),
+                 label=r"flux kernel zero, $\tilde d^{\,2}=R_n^2+L^2$"),
           Line2D([], [], color=C_CUT, lw=1.25, marker="|", ms=7, mew=1.25,
                  label=r"$\tilde d$-integration range")]
     fig.legend(handles=hs, loc="lower center", ncol=2, frameon=False,

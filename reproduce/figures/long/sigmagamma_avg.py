@@ -226,6 +226,14 @@ def main():
                       borderpad=0.4, framealpha=0.93, edgecolor="0.75", fancybox=False)
     legW.get_frame().set_linewidth(0.7)
 
+    # the benchmark of this realisation, in the empty lower-left corner of (a), boxed like
+    # the walls of (b)
+    axA.text(0.035, 0.04, r"$\beta/H_\star=%g$" "\n" r"$L\mathcal{H}_{\max}=%.2f$"
+             % (bg.beta, L_BALL * float(np.max(bg.calH))), transform=axA.transAxes,
+             ha="left", va="bottom", fontsize=FS_LAB, color="0.15", linespacing=1.35,
+             zorder=9, bbox=dict(boxstyle="square,pad=0.4", fc="white", alpha=0.93,
+                                 ec="0.75", lw=0.7))
+
     # the two line styles mean the same in both panels, so one legend under them
     handles = [
         Line2D([], [], color="0.25", lw=1.9,

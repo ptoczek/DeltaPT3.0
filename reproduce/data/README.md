@@ -5,8 +5,8 @@ downloads and unpacks here. Set `DELTAPT_DATA` to use a data folder elsewhere.
 
 | Archive | Size | Needed for |
 |---|---|---|
-| `deltapt3_figure_data.tar.gz` | 175 MB | `make figures` |
-| `deltapt3_raw_production.tar.gz` | 1.7 GB | `make pipeline` (`python data/fetch.py --raw`) |
+| `deltapt3_figure_data.tar.gz` | 132 MB | `make figures` |
+| `deltapt3_raw_production.tar.gz` | 1.9 GB | `make pipeline` (`python data/fetch.py --raw`) |
 
 ## Figure data
 

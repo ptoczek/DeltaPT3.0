@@ -309,6 +309,7 @@ the arrays are sized `max(J + 32, PTL_JCAPFAC * J)`.
 | `PTL_NB` | 64 | Nsim precise, 1024 fast | histories held in memory at once |
 | `PTL_NW` | 10 | 64 | worker threads. `SLURM_CPUS_PER_TASK`, when set, overrides it |
 | `CL_DDPREC` | 1 | 1 | stride of the distance integral in `Fk2` |
+| `PTL_LATEHIST` | 0 | 0 | late-bubble sources: 0 tables with the ensemble-mean false vacuum (published runs), 3 recomputed with the history's own false vacuum (recommended for new runs), 1 and 2 checks. See below |
 
 Outputs, written to the current folder with the stem
 `PTL_beta_<beta>_gammaperbeta_<g>_js<js0>` (three decimals):
@@ -322,6 +323,45 @@ Outputs, written to the current folder with the stem
 
 `data/precise` keeps `_dC.bin`, `_prof.bin` and `_meta.txt`. `data/fast` keeps
 `_dC.bin` and `_meta.txt`.
+
+### Late-bubble sources (`PTL_LATEHIST`)
+
+Past the handover, the bubbles j > J enter through four averaged sources (boundary
+flux, nabla^2 Pi, Pi and v, App. D/E of the paper). Each late bubble carries the
+collision-averaged wall energy F gamma_w - S_c, and the collision sum S_c is built from
+the changes of F. With `PTL_LATEHIST=0` the four `*_term_fun` kernels tabulate these
+sums once per ball with the ensemble-mean false-vacuum fraction `Ft`. The late sources
+are then the same in every history. In a given history the late walls see that
+history's own false vacuum, so the tables miss a part of the late contribution that
+follows the early fluctuation of the history. At finite J the distribution of
+delta^(C) comes out too narrow and its tail too low, most in scenario A at high
+beta/H_*.
+
+`PTL_LATEHIST=3` recomputes the same four sums at run time, step by step, with the
+false-vacuum fraction of the ball being evolved, F = F_S F_W. The sources are needed
+at the top of a step, before that step's F is known, so F is lagged by one step.
+Modes 1 and 2 are checks: run time with the mean `Ft`, without and with the lag. The
+code is in `late_hist_sources` of `functions.cpp` and `functions_A_conv.cpp`. A run
+with the flag on writes `latehist <mode>` to `_meta.txt`.
+
+Checks on one ball of radius 1/(0.8 k_max) (`PTL_NK=1 PTL_QQ=1.3161 PTL_II0=0
+PTL_JK0=7`), 1000 histories, against the same histories with every bubble tracked:
+
+* With the flag off the output files are byte-identical to the solver without it.
+  Mode 1 reproduces the tables bit for bit, and the lag of modes 2 and 3 is a
+  common shift of 0.016 standard deviations.
+* Mode 0 at J = 100 gives 0.68 of the width of delta^(C) and 0.62 of its top 1% in
+  scenario A at beta/H_* = 8, 0.92 and 0.90 in scenario B at beta/H_* = 3.
+* Mode 3 gives 0.95 and 0.88 at J = 100, 0.99 and 1.01 at J = 1000, in scenario A at
+  beta/H_* = 8, and 1.00 and 1.00 in scenario B at beta/H_* = 3 and J = 100. The
+  width of R is within 1% of the exact one.
+
+The cost per history is one pass over the earlier time steps per step, small next to
+the table setup.
+
+The published `data/precise` were made with mode 0. The fast arms, `data/fast` and
+`data/fast_highrate`, use J = 122880 with no handover, so no late sources enter them
+and the flag has no effect there.
 
 
 ## Catalogue generator reference (`catalogue/`)
@@ -383,6 +423,7 @@ comparing with the published files:
 | `data/catalogue` | `binGlobal_A catonly` | same 4141617 bubbles, nucleation times bitwise equal, distances within 8e-16 relative, `bkg_A` byte-identical |
 | `data/catalogue` | `binGlobal_A` and `binGlobal_B profbatch` replaying the published catalogue at one radius, L = 1.032194 (`KSCAN_N=1`) | A: delta^(C), F, Pi and nabla^2 Pi bitwise equal in all 514 rows, q, phi and psi within 1e-16 of the largest value. B: delta^(C) within 1.1e-13 of the largest value (504 of 514 rows bitwise equal), the other columns within 1e-16. `bkg_A` and `bkg_B` byte-identical |
 | `data/validation` | `binValA` (GCC and Apple clang) and `binValB` (Apple clang), histories 0 to 2 | `results_combined_rand_*_{0,1,2}.dat`, `bkg_*` and `klist_*` byte-identical |
+| `PTL_LATEHIST` | `binPTL_conv_A` at beta/H = 8 and `binPTL_conv` at beta/H = 3, one ball (`PTL_NK=1 PTL_QQ=1.3161 PTL_II0=0 PTL_JK0=7`), J = 100, histories 0 to 39, against the solver before the option was added | flag off: `_dC.bin`, `_R.bin`, `_psi.bin` and `_meta.txt` byte-identical. Mode 1: equal to the flag off. Mode 3: bitwise equal to the test build of the checks in "Late-bubble sources" |
 
 The precise A check used `PTL_NK=3 PTL_NKGEN=26`. This keeps the generation ball, the
 catalogue, the handover time and the radii of the production and only skips the 23

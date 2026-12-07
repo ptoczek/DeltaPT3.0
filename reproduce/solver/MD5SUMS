@@ -1,4 +1,4 @@
-26794955604c110936cb3824d645287c  README.md
+b82f9bad1478a7075da145ec9f14f087  README.md
 7b13fd090d7fc148d41a51a447f06de8  build.sh
 b147e8ac1833545c75a28b3fc958547f  catalogue/sigmagamma_dump.patch
 f0a4a4ff59430ce2bd619942b59fdc4c  catalogue/src_A/basics.cpp
@@ -18,10 +18,10 @@ e7b7989c16423249c4b0e05fe2e3708a  jobs/check_build.sh
 d01016a61cdf70102cac0fecae595d7f  jobs/tasks_precise_B.txt
 9492359c99283c70c0e5faca4fa854bf  production/basics.cpp
 ef2e5aa9e3a1d81ae771d338b82831e9  production/basics.h
-6202f017b12512efa79291a72745ac9a  production/functions.cpp
+02a2395a8fc239f59a4c22a7f88702cc  production/functions.cpp
 a9313dd11914e5a5270adf3059475987  production/functions.h
-b7a6b7a3342ffcccb77c85ed0124669a  production/functions_A_conv.cpp
-e6840e66f2452c017cf17b94b0bacab5  production/main_PT_Lscan.cpp
+f5ec8f4682f186416719c73e1cfa447b  production/functions_A_conv.cpp
+d4a1caee00d017886f1d90a167b86f6e  production/main_PT_Lscan.cpp
 543b2bded81c23c417563af79bdb356c  stubinc/_bounds.h
 9492359c99283c70c0e5faca4fa854bf  validation/basics.cpp
 ef2e5aa9e3a1d81ae771d338b82831e9  validation/basics.h

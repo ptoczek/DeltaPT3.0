@@ -19,10 +19,8 @@ the end of the chain.
 | `PR_fitfunc_validation` | `fig:PR_fitfunc` | `spectrum/*.csv`, `reduced/PR_fit_LV16_a3.json` | `spectrum_fit`; the spectrum tables cannot be regenerated |
 | `pdf_deltaC` | `fig:pdf_deltaC` | `reduced/fast_{A,B}.npz` | `collect_fast` < `fast/` < `solver/production` |
 | `compaction_betascan` | `fig:compaction_betascan` | `reduced/largest_peaks.json`, `reduced/tail_threshold_{A,B}.json` | `largest_peaks`, `reduce_precise`, `tail_threshold` < `precise/` < `solver/production` |
-| `deltaC_and_thresholds` | `fig:deltaC_thresholds` | `reduced/precise_{A,B}.json`, `reduced/tail_threshold_{A,B}.json` | `reduce_precise`, `tail_threshold` < `precise/` |
 | `deltaCc_vs_deltaC` | `fig:dcc_vs_dc` | `reduced/precise_{A,B}.json` | `reduce_precise` < `precise/` |
 | `survival_tailforms` | `fig:survival` | `reduced/precise_{A,B}.json`, `reduced/tail_fits_{A,B}.json`, `reduced/fast_{A,B}.npz` | `fit_tails`, `collect_fast`, `tail_threshold`, `reduce_precise` < `precise/`, `fast/` |
-| `ratio_by_Lmax` | `fig:ratio_by_Lmax` | `reduced/precise_B.json`, `reduced/inv_calH_max.json` | `reduce_precise`, `inv_calH_max` < `precise/B` |
 | `psi_mass_function` | `fig:psi_mass_function` | `reduced/precise_B.json` | `reduce_precise` < `precise/B` |
 | `bound_treh` | `fig:bound_treh` | `reduced/tail_fits_{A,B}.json`, `reduced/xi_tail.json`, `reduced/highrate_A.json`, `external/ltv2402_bound_digitised.json` | `fit_tails`, `xi_tail`, `highrate` < `precise/`, `fast/`, `fast_highrate/` |
 | `appD_late_bubbles` | `fig:appD_late` | nothing, schematic | |
@@ -33,9 +31,9 @@ the end of the chain.
 | Figure | Label | Reads | From the solver through |
 |---|---|---|---|
 | `letter_bubbles_ball` | `fig:ball` | nothing, schematic | |
-| `letter_compaction` | `fig:compaction` | `reduced/largest_peaks.json`, `reduced/tail_threshold_A.json` | `largest_peaks`, `tail_threshold`, `reduce_precise` < `precise/` |
-| `letter_survival` | `fig:survival` | `reduced/precise_{A,B}.json`, `reduced/tail_fits_{A,B}.json`, `reduced/xi_tail.json` | `fit_tails`, `xi_tail`, `reduce_precise` < `precise/`, `fast/` |
-| `letter_bound_flipped` | `fig:bound` | `reduced/tail_fits_{A,B}.json`, `reduced/xi_tail.json`, `external/ltv2402_bound_digitised.json` | `fit_tails`, `xi_tail` < `precise/`, `fast/` |
+| `letter_perturbations` | `fig:perturbations` | `catalogue/dense/profile_{A,B}_*`, `catalogue/catalogue_A_*`, `catalogue/bkg_A_*` | `solver/catalogue` |
+| `letter_survival` | `fig:survival` | `reduced/precise_{A,B}.json`, `reduced/tail_fits_{A,B}.json`, `reduced/precise_nowall_B.json` | `fit_tails`, `reduce_precise`, `reduce_nowall` < `precise/`, `fast/`, `precise_nowall/B` |
+| `letter_bound_flipped` | `fig:bound` | `reduced/tail_fits_{A,B}.json`, `reduced/xi_tail.json`, `reduced/highrate_A.json`, `external/ltv2402_bound_digitised.json` | `fit_tails`, `xi_tail`, `highrate` < `precise/`, `fast/`, `fast_highrate/` |
 
 ## Pipeline order
 
@@ -45,13 +43,14 @@ the end of the chain.
 |---|---|---|
 | `spectrum_fit` | `spectrum/` | `PR_fit_LV16_a3.json` |
 | `reduce_precise` | `precise/{A,B}` | `precise_{A,B}.json` |
+| `reduce_nowall` | `precise_nowall/B` | `precise_nowall_B.json` |
 | `largest_peaks` | `precise/{A,B}` | `largest_peaks.json` |
 | `inv_calH_max` | `precise/B` | `inv_calH_max.json` |
 | `tail_threshold` | `precise_{A,B}.json` | `tail_threshold_{A,B}.json` |
 | `collect_fast` | `fast/{A,B}` | `fast_{A,B}.npz` |
 | `xi_tail` | `precise_{A,B}.json` | `xi_tail.json` |
 | `fit_tails` | `precise_{A,B}.json`, `tail_threshold_{A,B}.json`, `fast_{A,B}.npz` | `tail_fits_{A,B}.json` |
-| `highrate` | `fast_highrate/A`, `tail_fits_A.json`, `xi_tail.json` | `highrate_A.json` |
+| `highrate` | `fast_highrate/A`, `fast_A.npz`, `tail_fits_A.json`, `xi_tail.json` | `highrate_A.json` |
 
 All outputs go to `data/reduced/`. `fit_tails` is the slow step, about ten minutes per
 scenario on ten cores (`--workers` sets the number of processes).

@@ -12,14 +12,14 @@ export PYTHONPATH := $(CURDIR)$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 LONG := big_picture sigmagamma_avg coarse_graining_window nucleation_statistics \
         background_and_perturbations perturbations_ensemble PR_fitfunc_validation \
-        pdf_deltaC compaction_betascan deltaC_and_thresholds deltaCc_vs_deltaC \
-        survival_tailforms ratio_by_Lmax psi_mass_function bound_treh \
-        appD_late_bubbles survival_forms
-LETTER := letter_bubbles_ball letter_compaction letter_survival letter_bound_flipped
+        pdf_deltaC compaction_betascan deltaCc_vs_deltaC survival_tailforms \
+        psi_mass_function bound_treh appD_late_bubbles survival_forms
+LETTER := letter_bubbles_ball letter_perturbations letter_survival \
+          letter_bound_flipped
 
 # Order matters: later steps read the output of earlier ones.
-PIPELINE := spectrum_fit reduce_precise largest_peaks inv_calH_max tail_threshold \
-            collect_fast xi_tail fit_tails highrate
+PIPELINE := spectrum_fit reduce_precise reduce_nowall largest_peaks inv_calH_max \
+            tail_threshold collect_fast xi_tail fit_tails highrate
 
 .PHONY: figures pipeline list $(LONG) $(LETTER)
 

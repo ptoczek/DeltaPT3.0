@@ -56,6 +56,16 @@ cp "$HERE"/catalogue/src_A/* "$T/"
        main_CL_global.cpp functions.cpp basics.cpp -o "$B/binGlobal_A_siggam")
 rm -rf "$T"
 
+echo "== catalogue generator, A and B with the source column -> bin/binGlobal_{A,B}_src"
+T=$(mktemp -d)
+cp -r "$HERE"/catalogue/src_A "$HERE"/catalogue/src_B "$T/"
+(cd "$T" && patch -s -p0 < "$HERE/catalogue/sources_column.patch" \
+    && $CXX $CAT_FLAGS -std=c++17 -pthread $EXTRA_FLAGS \
+       src_A/main_CL_global.cpp src_A/functions.cpp src_A/basics.cpp -o "$B/binGlobal_A_src" \
+    && $CXX $CAT_FLAGS -std=c++17 -pthread $EXTRA_FLAGS -Isrc_B -Isrc_A \
+       src_A/main_CL_global.cpp src_B/functions.cpp src_A/basics.cpp -o "$B/binGlobal_B_src")
+rm -rf "$T"
+
 echo "== validation ensemble, A    -> bin/binValA"
 (cd "$HERE/validation" && $CXX -O2 -std=c++17 -pthread $EXTRA_FLAGS \
     main_extended.cpp functions_scenarioA.cpp basics.cpp -o "$B/binValA")

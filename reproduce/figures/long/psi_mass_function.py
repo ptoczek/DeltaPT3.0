@@ -161,19 +161,16 @@ def single_scale(x, L_max, inv_calH_max, fits, beta, dbar_c):
     """The population of Eq. (eq:PBH_final) for one rate, in the dict layout of a band.
 
     c, x0   joint compressed fit of the survival integrated over L_max, Eq. (eq:joint_fit),
-            evaluated at this rate: c + c' t and x0 = s exp(-(m + m' t)/c), t = beta - rate_ref
+            at this rate (fit_params of tail_fits_B.json)
     dc      dbar_c of Eq. (eq:Delta_of_x), the mean delta_c over the top 5% in x
     M       Mbar, the horizon mass M_{L_max} averaged as M^{-1/2} over the top TOP_TAIL in x
     frac    P(>0), so that the integral over ln M is beta_PBH of Eq. (eq:beta_tot)
     """
-    joint = fits["joint"]["precise"]
-    q = joint["coef"]["stretched"]
-    t = beta - joint["rate_ref"]
-    c = q[0] + q[1] * t
-    x0 = joint["scale"][str(beta)] * np.exp(-(q[2] + q[3] * t) / c)
+    entry = fits["precise"][str(beta)]
+    c = entry["fit_params"]["compressed"]["c"]
+    x0 = entry["fit_params"]["compressed"]["x0"]
     top = np.argsort(x)[::-1][:max(1, int(TOP_TAIL * x.size))]
     M_L = (L_max[top] / inv_calH_max) ** DLNMH_DLNL
-    entry = fits["precise"][str(beta)]
     return dict(frac=float((x > 0).sum()) / entry["n_ref"], weight=1.0,
                 dc=float(dbar_c), c=float(c), x0=float(x0),
                 M=float(np.mean(M_L ** -0.5) ** -2))

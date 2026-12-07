@@ -11,8 +11,8 @@ The ten kept histories with the largest C(L_max) are written with
     C_max  the peak, C at L_max on the profile at the single time t_L of L_max
     q, Cc  shape of that profile, Eq. (eq:q_shape), and its threshold, Eq. (eq:egs_threshold)
 
-and the radius grid L, shared by all histories of a rate. The figures compaction_betascan
-and letter_compaction draw them.
+and the radius grid L, shared by all histories of a rate. The figure compaction_betascan
+draws them.
 
 Inputs: data/precise/{A,B}. Run: python pipeline/largest_peaks.py [--out DIR]
 """

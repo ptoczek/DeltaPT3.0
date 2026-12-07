@@ -8,7 +8,8 @@
 # profiles   delta^(C) and the other ball averages of that catalogue at 32 radii,
 #            closures A and B, every 35th time step
 #            (profile_{A,B}_g1692999.dat, bkg_{A,B}_g1692999.dat, compaction_{A,B}_g1692999.dat)
-# dense      the same profiles at every time step (dense/profile_{A,B}_g1692999.dat)
+# dense      the ball of fig:bkg_and_pert, L = 1.032194, at every time step, with the
+#            momentum-flux source as a twelfth column (dense/profile_{A,B}_g1692999.dat)
 # siggam     the collision-averaged wall energy of five walls at one radius
 #            (sigmagamma_dump_A_g1692999.dat.gz)
 #
@@ -17,7 +18,8 @@
 # ../bin (run ../build.sh first). OUT must not contain spaces: the generator
 # reads the catalogue path from a list file split on white space.
 # NTHREADS sets the threads (default 4). A profile run costs about 2.6 core-hours
-# per closure (32 radii), the dense run the same, the catalogue a few seconds.
+# per closure (32 radii), the dense run a few core-minutes (one radius, binGlobal_*_src),
+# the catalogue a few seconds.
 # The published profiles ran on a cluster node, A and B side by side with 64
 # threads each. Inside such an allocation, call this script with NTHREADS=64.
 set -euo pipefail
@@ -65,11 +67,12 @@ do_profiles () {
 }
 
 do_dense () {
+  # one radius, L = 1.032194 (k = 0.52531 k_max), the 16th of the 32 radii above
   for T in A B; do
     local D="$OUT/catalogue/dense_$T"
     list_file "$D"; cd "$D"
-    CATSIZE_MAX=20000000 KSCAN_MIN=0.15 KSCAN_MAX=2.0 KSCAN_N=32 \
-      "$BIN/binGlobal_$T" profbatch $GEN 0 1692999 20260724 0 100 $T \
+    CATSIZE_MAX=20000000 KSCAN_MIN=0.52531095061815114 KSCAN_MAX=0.52531095061815114 KSCAN_N=1 \
+      "$BIN/binGlobal_${T}_src" profbatch $GEN 0 1692999 20260724 0 100 $T \
       list="$D/list.txt" outdir="$D/" nrows=0 > dense_$T.log 2>&1
     mkdir -p "$OUT/catalogue/dense"; cp "profile_${T}_$ID.dat" "$OUT/catalogue/dense/"
   done

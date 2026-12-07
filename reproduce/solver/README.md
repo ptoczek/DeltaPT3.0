@@ -96,6 +96,8 @@ This writes into `bin/`:
 | `binGlobal_A` | `catalogue/src_A/{main_CL_global.cpp, functions.cpp, basics.cpp}` | `g++ -O2 -std=c++17 -pthread` (GCC 8.5.0, x86-64, no FMA) |
 | `binGlobal_B` | `catalogue/src_A/main_CL_global.cpp`, `catalogue/src_B/functions.cpp`, `catalogue/src_A/basics.cpp`, with `-Isrc_B -Isrc_A` | same |
 | `binGlobal_A_siggam` | `catalogue/src_A` with `catalogue/sigmagamma_dump.patch` applied | `build.sh`, Homebrew GCC 16 `-O2 -ffp-contract=off -std=c++17` |
+| `binGlobal_A_src`, `binGlobal_B_src` | as `binGlobal_A`, `binGlobal_B`, with `catalogue/sources_column.patch` applied | `build.sh`, Homebrew GCC 16 `-O2 -ffp-contract=off -std=c++17` |
+| `binPTL_nw` | `production/` with `production/nowall.patch` applied, built as `binPTL_conv` (not built by `build.sh`) | Homebrew GCC 16 `-O3 -march=native -std=c++17 -pthread` |
 | `binValA`, `binValB` | `validation/{main_extended.cpp, functions_scenario{A,B}.cpp, basics.cpp}` | `g++ -O2 -std=c++17` (compiler not recorded, GCC and Apple clang give the same files) |
 
 `build.sh` takes `CXX`, `PROD_FLAGS` (default `-O3 -march=native`), `CAT_FLAGS`
@@ -111,9 +113,10 @@ arm64 avoids fused multiply-adds) and `EXTRA_FLAGS`.
 | `data/precise/A` (77 chunks) | `binPTL_conv_A` | cluster, GCC 8.5.0 | `production/` with `functions_A_conv.cpp`. This file was rebuilt from its recipe (the run record keeps the md5 of the binary, ca9c09dd, not of the source). Checked on 4 histories of `b5.0_c1`, 3 radii: agreement to 2e-15 of the largest value |
 | `data/fast/B` (384 chunks) | `binPTL_conv` | cluster, GCC 8.5.0 | as `data/precise/B`. Checked on 100 histories of `b3/c000`: 57 bitwise equal, the rest within 2e-16 |
 | `data/fast/A` (384 chunks) | `binPTL_conv_A` | cluster, GCC 8.5.0 | as `data/precise/A`. Checked on 100 histories of `b3/c000`: 42 bitwise equal, the rest within 2e-16 |
-| `data/fast_highrate/A/b10` (5 chunks) | a laptop descendant of `production/` with extra diagnostics and speed switches, Homebrew GCC 16 | laptop | not shipped. `binPTL_conv_A` with the settings given below reproduces it. Checked on 32 histories of `c00000`: delta^(C) bitwise equal |
+| `data/fast_highrate/A/b9` to `b12` (5 chunks each) | a laptop descendant of `production/` with extra diagnostics and speed switches, Homebrew GCC 16 | laptop | not shipped. `binPTL_conv_A` with the settings given below reproduces it. Checked on 32 histories of `b10/c00000`: delta^(C) bitwise equal |
+| `data/precise_nowall/B` | `binPTL_nw` with `PTL_NOWALL=1` | laptop, Homebrew GCC 16 | `production/` plus `nowall.patch`, the exact sources |
 | `data/catalogue`: catalogue, `bkg_*`, `profile_*` | `binGlobal_A`, `binGlobal_B` | cluster, GCC 8.5.0 | `catalogue/`, see the next paragraph. The regenerated catalogue has the same 4141617 bubbles, the same nucleation times bit for bit, and distances within 8e-16 relative (the macOS `cbrt` differs from glibc's in the last bit). The background table is byte-identical. Replaying the published catalogue at one radius, the A profile has delta^(C) bitwise equal and the B profile agrees to 1e-13 |
-| `data/catalogue/dense` | `binGlobal_A`, `binGlobal_B` with `nrows=0` | laptop, Apple clang `-O2 -std=c++14 -pthread -ffp-contract=off` | `catalogue/` as shipped, the exact sources of that run. When it was made, every 35th row was found equal to the `profile_*` tables to 1e-16 (A) and 3e-9 (B) |
+| `data/catalogue/dense` | `binGlobal_A_src`, `binGlobal_B_src` with `nrows=0`, one radius | laptop, Homebrew GCC 16, as built by `build.sh` | `catalogue/` plus `sources_column.patch`, the exact sources. Its first eleven columns are bitwise equal to an earlier 32-radius dense run without the patch (Apple clang), whose every 35th row matched the `profile_*` tables to 1e-16 (A) and 3e-9 (B) |
 | `data/catalogue/sigmagamma_dump_A_g1692999.dat.gz` | `binGlobal_A_siggam` | laptop, Homebrew GCC 16, as built by `build.sh` | `catalogue/src_A` plus `sigmagamma_dump.patch`, the exact sources |
 | `data/validation` | `binValA`, `binValB` | laptop (no run record) | `validation/`, the exact sources. Histories 0 to 2 of both closures rebuilt byte-identical, with GCC and with Apple clang |
 
@@ -144,6 +147,11 @@ changes nothing, the second moves the B profiles by about 1e-13 (see "Checks"):
 `catalogue/sigmagamma_dump.patch` is the patch that made the published dump. An
 earlier dump of the walls 1, 2, 3, 10, 30 and 100, made with Apple clang `-O3`, agrees
 with it to 1e-11 relative on the walls they share.
+
+`catalogue/sources_column.patch` adds the column Sv of `data/catalogue/dense`, the
+momentum-flux source of delta^(C), -(rho + p) <nabla^2 v>_L/(a calH). In scenario B it
+also adds the plasma flux to that source. It changes no evolution: the other eleven
+columns come out bitwise equal to those of the unpatched generator.
 
 
 ## How to run each data set
@@ -183,6 +191,33 @@ chunk of 2048 histories took 2 to 4.5 hours on 64 cores and 30 to 90 GB at
 92160 and 138240) took up to 16 hours and 220 GB each, which is why the template
 asks for 30 hours and 500 GB per node.
 
+### `data/precise_nowall/B`
+
+Scenario B without the wall terms, for the faint lines of the letter's Fig. `fig:survival`.
+`production/nowall.patch` adds the switch `PTL_NOWALL`. With `PTL_NOWALL=1` the wall
+sources <nabla^2 v>, <nabla^2 Pi>, <Pi> and <v> are zero, late-bubble and constant parts
+included, so that Phi = Psi and the plasma carries all of the momentum q. Without the
+switch the patched solver is the shipped one (see "Checks"). Scenario A has no plasma,
+so without the walls its delta^(C) is zero and it has no such run.
+
+```
+cp -R production nowall && cd nowall && patch -p1 < nowall.patch
+g++ -O3 -march=native -std=c++17 -pthread -I../stubinc \
+    main_PT_Lscan.cpp functions.cpp basics.cpp -o binPTL_nw
+```
+
+The runs replay the histories of `data/precise/B` (same seeds, radii and `J_budget`),
+beta/H = 3 to 6, in chunks of 1024 histories from `js0` = 0, each in `b<beta>_c<chunk>`:
+
+```
+PTL_NOWALL=1 PTL_TRUNC=0 PTL_NK=26 PTL_NKGEN=26 PTL_PROFILE=1 PTL_ESTOP=1 \
+PTL_JALIGN=1 PTL_JCUT=1 PTL_JCAPFAC=1.5 PTL_NB=1024 PTL_NW=3 \
+  binPTL_nw <beta> 0.0 <js0> 1024 10.0 15360
+```
+
+Without the wall kernels a history costs about 20 core-seconds at 26 radii, against
+about 650 with them, so one chunk takes two hours on 3 threads of a laptop.
+
 ### `data/fast/A` and `data/fast/B`
 
 One radius, k = 0.8 k_max, 10^6 histories per rate in 64 chunks of 15625. Chunk
@@ -206,20 +241,20 @@ PTL_ESTOP=1 PTL_PROFILE=0 \
 `J = 122880` exceeds the number of bubbles that reach the ball, so every bubble is
 treated exactly. A chunk took 7 to 17 minutes on 64 cores and 12 to 36 GB.
 
-### `data/fast_highrate/A/b10`
+### `data/fast_highrate/A`
 
-The scenario A fast arm at beta/H = 10, 10^4 histories in five chunks of 2000,
-otherwise the settings of `data/fast`:
+The scenario A fast arm at beta/H = 9, 10, 11 and 12, 10^4 histories per rate in five
+chunks of 2000, otherwise the settings of `data/fast`:
 
 ```
-jobs/run_fast_highrate.sh <OUT>          # NTHREADS=4 by default
+jobs/run_fast_highrate.sh <OUT> [rates]  # rates "9 10 11 12" and NTHREADS=4 by default
 ```
 
 runs, for `js0` = 0, 2000, 4000, 6000, 8000, in `c<js0 as 5 digits>`,
 
 ```
 PTL_NK=1 PTL_JK0=7 PTL_II0=0 PTL_QQ=1.3161 PTL_NB=1024 PTL_ESTOP=1 PTL_PROFILE=0 \
-  binPTL_conv_A 10 0 <js0> 2000 10 122880
+  binPTL_conv_A <beta> 0 <js0> 2000 10 122880
 ```
 
 The published chunks were made on a laptop by a descendant of `production/` (same
@@ -230,14 +265,14 @@ evolution in the catalogue pass, and `PTL_ESTOP=1` only stops each evolution aft
 the last time read. None of the three changes delta^(C) (see "Checks"). That run wrote its
 files with a `_f0` before the suffix and two more outputs (`_ext.bin`, `_prof.bin`),
 which the analysis does not read. About 2 core-seconds per history with
-`PTL_ESTOP=1`, so the 10^4 histories take a few core-hours.
+`PTL_ESTOP=1`, so the 10^4 histories of a rate take a few core-hours.
 
 ### `data/catalogue`
 
 ```
 jobs/run_catalogue.sh <OUT> catalogue    # catalogue_A_g1692999.dat, bkg_A_g1692999.dat (seconds)
 jobs/run_catalogue.sh <OUT> profiles     # profile_*, bkg_*, compaction_* for A and B
-jobs/run_catalogue.sh <OUT> dense        # dense/profile_{A,B}_g1692999.dat
+jobs/run_catalogue.sh <OUT> dense        # dense/profile_{A,B}_g1692999.dat, one radius, with Sv
 jobs/run_catalogue.sh <OUT> siggam       # sigmagamma_dump_A_g1692999.dat.gz
 ```
 
@@ -251,9 +286,9 @@ CATSIZE_MAX=64000000 binGlobal_A catonly 5.0 0.0 0.10 30.0 1692999 1693000 20260
 # profiles, T = A and B, list.txt holds the line "g1692999 <catalogue file>"
 CATSIZE_MAX=64000000 JDMAX=20000 KSCAN_MIN=0.15 KSCAN_MAX=2.0 KSCAN_N=32 NTHREADS=64 \
   binGlobal_<T> profbatch 5.0 0.0 0.10 30.0 0 0 20260724 1.43 100 <T> list=list.txt outdir=<dir>/
-# dense profiles
-CATSIZE_MAX=20000000 KSCAN_MIN=0.15 KSCAN_MAX=2.0 KSCAN_N=32 NTHREADS=4 \
-  binGlobal_<T> profbatch 5.0 0.0 0.10 30.0 0 1692999 20260724 0 100 <T> list=list.txt outdir=<dir>/ nrows=0
+# dense profiles, one radius (the 16th of the 32 above), with the source column Sv
+CATSIZE_MAX=20000000 KSCAN_MIN=0.52531095061815114 KSCAN_MAX=0.52531095061815114 KSCAN_N=1 NTHREADS=4 \
+  binGlobal_<T>_src profbatch 5.0 0.0 0.10 30.0 0 1692999 20260724 0 100 <T> list=list.txt outdir=<dir>/ nrows=0
 # wall-energy dump, one radius (the 16th of the 32 above), then gzip
 KSCAN_MIN=0.52531095061815114 KSCAN_MAX=0.52531095061815114 KSCAN_N=1 SIGGAM_DUMP=siggam_dump.dat \
   binGlobal_A_siggam profbatch 5.0 0.0 0.10 30.0 0 0 20260724 1.43 100 A list=list.txt outdir=<dir>/
@@ -419,10 +454,11 @@ comparing with the published files:
 | `data/fast/A` | `binPTL_conv_A`, histories 0 to 99 of `b3/c000` | 42 of 100 bitwise equal, the others within 1.7e-16 (2e-16 of the largest value) |
 | `data/precise/B` | `binPTL_conv`, histories 2048 to 2051 of `b8.0_c1`, all 26 radii | `_dC.bin` and `_prof.bin` within 2.4e-16 (2e-15 of the largest value), 28 of 104 and 763 of 2704 values bitwise equal |
 | `data/precise/A` | `binPTL_conv_A`, histories 2048 to 2051 of `b5.0_c1`, the 3 smallest radii | within 6e-16 (2e-15 of the largest value) |
-| `data/fast_highrate/A` | `binPTL_conv_A` with `PTL_ESTOP=1 PTL_PROFILE=0`, histories 0 to 31 of `c00000` | delta^(C) bitwise equal, Psi and R within 7e-17 of the largest value |
+| `data/fast_highrate/A` | `binPTL_conv_A` with `PTL_ESTOP=1 PTL_PROFILE=0`, histories 0 to 31 of `b10/c00000` | delta^(C) bitwise equal, Psi and R within 7e-17 of the largest value |
 | `data/catalogue` | `binGlobal_A catonly` | same 4141617 bubbles, nucleation times bitwise equal, distances within 8e-16 relative, `bkg_A` byte-identical |
 | `data/catalogue` | `binGlobal_A` and `binGlobal_B profbatch` replaying the published catalogue at one radius, L = 1.032194 (`KSCAN_N=1`) | A: delta^(C), F, Pi and nabla^2 Pi bitwise equal in all 514 rows, q, phi and psi within 1e-16 of the largest value. B: delta^(C) within 1.1e-13 of the largest value (504 of 514 rows bitwise equal), the other columns within 1e-16. `bkg_A` and `bkg_B` byte-identical |
 | `data/validation` | `binValA` (GCC and Apple clang) and `binValB` (Apple clang), histories 0 to 2 | `results_combined_rand_*_{0,1,2}.dat`, `bkg_*` and `klist_*` byte-identical |
+| `PTL_NOWALL` | `binPTL_nw` without `PTL_NOWALL` against `binPTL_conv`, beta/H = 4, `PTL_NK=3 PTL_NKGEN=26`, 2 histories | `_dC.bin`, `_prof.bin`, `_R.bin` and `_psi.bin` byte-identical |
 | `PTL_LATEHIST` | `binPTL_conv_A` at beta/H = 8 and `binPTL_conv` at beta/H = 3, one ball (`PTL_NK=1 PTL_QQ=1.3161 PTL_II0=0 PTL_JK0=7`), J = 100, histories 0 to 39, against the solver before the option was added | flag off: `_dC.bin`, `_R.bin`, `_psi.bin` and `_meta.txt` byte-identical. Mode 1: equal to the flag off. Mode 3: bitwise equal to the test build of the checks in "Late-bubble sources" |
 
 The precise A check used `PTL_NK=3 PTL_NKGEN=26`. This keeps the generation ball, the

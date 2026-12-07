@@ -10,7 +10,7 @@ fixed rate f_PBH grows linearly with T_reh, so f_PBH > 1 above T_reh = 1/(NORM0 
 
 The module also holds the two earlier bounds drawn for comparison (Gouttenoire and
 Volansky, Lewicki, Toczek and Vaskonen), the peak mass of the top axis, and the list of
-scenario A rates computed above the joint fit from the fast arm alone.
+scenario A rates drawn above the computed ones, from the fast arm alone.
 """
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -30,10 +30,10 @@ FORM = "stretched"
 # The four tail continuations of Eq. (eq:tail_forms), in the keys of the tail-fit files.
 TAIL_FORMS = ("exponential", "stretched", "gaussian", "deltafit2")
 
-# Scenario A rates computed above the joint fit, from the fast arm alone
-# (data/fast_highrate/A/b<rate>, reduced by pipeline/highrate.py). A new rate needs its
-# data folder and an entry here.
-HIGH_RATES = (10,)
+# Scenario A rates drawn above the computed ones, from the fast arm alone
+# (data/fast_highrate/A/b<rate>), with the compressed form fitted jointly over 6 to 12 by
+# pipeline/highrate.py. The fit also uses beta/H_* = 12, which lies above both panels.
+HIGH_RATES = (9, 10, 11)
 
 # Colours of scenarios A and B in the long paper, also used by the letter.
 COLOR_A = "#0072B2"

@@ -4,8 +4,9 @@ One panel per scenario, at beta/H_* = 3..6, normalised to the histories attempte
 Solid: the precise survival, each history on its own collapse scale and threshold, over
 its 68% binomial band. Dashed: the fast survival, one scale and the tail threshold of the
 rate for every history. Dotted: the compressed exponential of Eq. (eq:S_comp), fitted
-jointly over the rates. Wide band: the range of the four forms of Eq. (eq:tail_forms),
-from the lower edge of the fit window on. Open markers on x = 1: the P(>1) at which
+jointly over the rates on the 1% of histories with the largest x. Wide band: the range
+of the four forms of Eq. (eq:tail_forms). Both are drawn from the lower edge of the fit
+window on. Open markers on x = 1: the P(>1) at which
 f_PBH = 1, Eq. (eq:Omega_PBH), for four reheating temperatures.
 
 Inputs: data/reduced/{precise,tail_fits,fast}_{A,B}.*
@@ -58,7 +59,7 @@ def draw(ax, data, scenario):
         S4 = np.array([tail_survival(f, d["fit"][f], xx) for f in FORMS if d["fit"].get(f)])
         ax.fill_between(xx, S4.min(axis=0), S4.max(axis=0), color=color, alpha=0.16, lw=0,
                         zorder=2)
-        xc = np.linspace(0.0, XMAX, 300)
+        xc = xx                     # the fit uses only the window, so it is drawn from there
         ax.plot(xc, tail_survival("compressed", d["fit"]["compressed"], xc), color=color,
                 lw=LW_FIT, ls=DASHES["compressed"], zorder=3.5)
     format_axes(ax)

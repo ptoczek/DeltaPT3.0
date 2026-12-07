@@ -6,10 +6,13 @@ exponential of Eq. (eq:S_comp) fitted jointly over the rates, Eq. (eq:joint_fit)
 lines and filled points for the precise estimate, dashed lines and open points for the
 fast one. Bands span the four tail forms of Eq. (eq:tail_forms) around the precise line.
 Lines and bands are interpolated in log10 T_reh between the computed rates and continued
-straight beyond them. Diamonds are scenario A at the rates of deltapt.bounds.HIGH_RATES,
-from the fast arm fitted at each rate alone. Thin lines are the earlier bounds of
-Gouttenoire and Volansky and of Lewicki, Toczek and Vaskonen, and the arrow marks the
-bound of Franciolini, Gouttenoire and Jinno, which lies below the panel.
+straight beyond them. The scenario A points at the rates of deltapt.bounds.HIGH_RATES,
+above the computed ones, come from 1e4 fast histories per rate, with the compressed
+exponential fitted jointly over 6 to 12 (pipeline/highrate.py). Their precise point is
+the fast one shifted by the precise/fast gain continued from the computed rates. Thin
+lines are the earlier bounds of Gouttenoire and Volansky and of Lewicki, Toczek and
+Vaskonen, and the arrow marks the bound of Franciolini, Gouttenoire and Jinno, which
+lies below the panel.
 
 Inputs: data/reduced/{tail_fits_A, tail_fits_B, xi_tail, highrate_A}.json and
 data/external/ltv2402_bound_digitised.json.
@@ -21,13 +24,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import FixedLocator, LogLocator, NullFormatter
 
 from deltapt import bounds
-from deltapt.bounds import COLOR_A, COLOR_B, COLOR_FGJ, COLOR_GV, COLOR_LTV, FORM
+from deltapt.bounds import COLOR_A, COLOR_B, COLOR_FGJ, COLOR_GV, COLOR_LTV
 from deltapt.files import load_json, save_figure
 from deltapt.style import apply_paper_style
 
@@ -38,7 +40,6 @@ TXT = 12.5                         # one size for every word on the canvas (axis
 LW_P, LW_F = 2.0, 1.5              # precise (solid) and fast (dashed) lines
 DASH = (0, (5, 2.5))
 MS, MEW = 4.6, 1.1
-MS_D = MS + 0.4                    # diamonds of the high-rate points
 DY = {"fast": -0.08, "precise": 0.08}    # fast and precise points set apart vertically
 LW_REF = 1.3                       # the two earlier bounds
 LS_GV = (0, (0.01, 2.0))           # dotted, round dots
@@ -65,7 +66,7 @@ def main():
     args = parser.parse_args()
 
     fits, xi = bounds.load_inputs()
-    high = load_json("reduced", "highrate_A.json")
+    high = load_json("reduced", "highrate_A.json")["rates"]
     rates = {s: bounds.computed_rates(fits[s]) for s in ("A", "B")}
     y = {s: np.array(rates[s], float) for s in ("A", "B")}
     treh = {(s, side): bounds.treh_bound(fits[s], xi, s, side, rates[s])
@@ -75,14 +76,9 @@ def main():
     apply_paper_style()
     plt.rcParams["savefig.bbox"] = "standard"
     plt.rcParams["hatch.linewidth"] = 0.5
-    # The legend under the panel has four rows. The axes keep the height and the top
-    # margin they have on a 7.0 x 4.27 in canvas with axes from 0.2892 to 0.8712, and the
-    # canvas grows at the bottom by one legend row of 0.217 in.
-    h0, row = 4.27, 0.217
-    hf = h0 + row
-    fig, ax = plt.subplots(figsize=(7.0, hf))
-    fig.subplots_adjust(left=0.088, right=0.985, bottom=(0.2892 * h0 + row) / hf,
-                        top=1.0 - (1.0 - 0.8712) * h0 / hf)
+    # The legend under the panel has three rows.
+    fig, ax = plt.subplots(figsize=(7.0, 4.27))
+    fig.subplots_adjust(left=0.088, right=0.985, bottom=0.2892, top=0.8712)
 
     ax.axvspan(T_LO, bounds.T_BBN, color="0.85", lw=0, zorder=0)
     ax.text(np.sqrt(T_LO * bounds.T_BBN), Y_LO + 0.80 * (Y_HI - Y_LO), "BBN", ha="center",
@@ -131,19 +127,19 @@ def main():
                     color=color[s], mec=color[s],
                     mfc=color[s] if side == "precise" else "white", mew=MEW, zorder=6)
 
-    # Scenario A above the computed rates (pipeline/highrate.py). The precise diamond is
-    # the fast one shifted by the precise/fast gain continued from the computed rates.
+    # Scenario A above the computed rates, the joint fit over 6 to 12 of
+    # pipeline/highrate.py, drawn like the other rates.
     for b in bounds.HIGH_RATES:
         e = high[str(b)]
         for side in ("fast", "precise"):
-            ax.plot(10.0 ** e["log10_T_" + side][FORM], b + DY[side], ls="none", marker="D",
-                    ms=MS_D, color=COLOR_A, mec=COLOR_A,
+            ax.plot(10.0 ** e["log10_T_" + side], b + DY[side], ls="none", marker="o", ms=MS,
+                    color=COLOR_A, mec=COLOR_A,
                     mfc=COLOR_A if side == "precise" else "white", mew=MEW, zorder=6)
 
     box = dict(boxstyle="square,pad=0.15", fc="white", ec="none", alpha=0.9)
     ax.text(1e12, 4.45, r"$f_{\rm PBH}>1$", fontsize=TXT, color=bounds.COLOR_B_TEXT,
             ha="center", va="center", zorder=6, bbox=box)
-    ax.text(10 ** 1.2, 7.85, "scenario A", fontsize=TXT, color=COLOR_A, ha="right",
+    ax.text(10 ** 1.0, 8.1, "scenario A", fontsize=TXT, color=COLOR_A, ha="right",
             va="center", zorder=6)
     ax.text(10 ** 15.8, 7.62, "scenario B", fontsize=TXT, color=COLOR_B, ha="right",
             va="center", zorder=6)
@@ -166,16 +162,13 @@ def main():
     top.tick_params(axis="x", which="both", direction="in")
 
     # Under the panel: the two estimators in the words of Sec. sec:fast_approx, the tail
-    # band, the high-rate diamonds and the three earlier bounds.
+    # band and the three earlier bounds.
     k = LEGEND_GREY
     entries = [
         (Line2D([], [], color=k, lw=LW_P, marker="o", ms=MS, mec=k, mew=MEW), "precise"),
         (Line2D([], [], color=k, lw=LW_F, ls=DASH, marker="o", ms=MS, mfc="white", mec=k,
                 mew=MEW), "fast"),
         (Patch(fc="0.55", alpha=0.45, lw=0), "tail continuations"),
-        ((Line2D([], [], ls="none", marker="D", ms=MS_D, color=k, mec=k, mew=MEW),
-          Line2D([], [], ls="none", marker="D", ms=MS_D, mfc="white", mec=k, mew=MEW)),
-         r"one rate, $10^4$ histories"),
         (Line2D([], [], color=COLOR_LTV, lw=LW_REF, ls=LS_LTV, dash_capstyle="round"),
          "Lewicki, Toczek, Vaskonen 2024"),
         (Line2D([], [], color=COLOR_GV, lw=LW_REF, ls=LS_GV, dash_capstyle="round"),
@@ -184,7 +177,6 @@ def main():
          "Franciolini, Gouttenoire, Jinno 2025"),
     ]
     leg = ax.legend([h for h, _ in entries], [lab for _, lab in entries],
-                    handler_map={tuple: HandlerTuple(ndivide=None, pad=0.6)},
                     loc="upper center", bbox_to_anchor=(0.5, -0.175), ncol=2, fontsize=TXT,
                     frameon=False, handlelength=2.8, handletextpad=0.6, labelspacing=0.25,
                     columnspacing=2.5, borderpad=0.2)

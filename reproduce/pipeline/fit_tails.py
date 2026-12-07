@@ -16,8 +16,13 @@ The steps:
    prefactor from the measured P(>0), Eq. (eq:S_comp), and is a straight line in
    log(-log(S/P(>0))) against log x. DeltaFit2 is fitted to the whole survival
    (deltapt.tails.fit).
-3. Joint fit over the rates, Eq. (eq:joint_fit). x is measured in units of the scale
-   s_beta where P(>x) = 0.1, and every parameter of a form is linear in beta/H_*.
+3. Joint fit over the rates, Eq. (eq:joint_fit). Each form keeps one scale x0 per rate
+   and takes its other parameters linear in beta/H_*: the prefactor of the exponential
+   and the Gaussian (lambda = 1/x0, lambda_2 = 1/x0^2), the exponent c of the compressed
+   exponential, and ln N, e mu, ln lambda, b of DeltaFit2 (e = 1/x0). The first three are
+   linear least squares in the same window as step 2, DeltaFit2 is fitted to the whole
+   survival, started from the per-rate fits. (Until 2026-12-06 x was measured in units of
+   the scale where P(>x) = 0.1 and every parameter was linear in beta/H_*.)
 4. beta_PBH of each form, Eq. (eq:beta_by_parts), with the compaction weight (f = 2/3) and
    the critical-collapse constants of deltapt.collapse. The precise sample uses the median
    of its delta_c as threshold scale, the fast one dbar_c.
@@ -57,7 +62,13 @@ from deltapt.tails import surv as deltafit2_survival
 # fit windows in P(>x), tried in this order
 WINDOWS = ((1e-6, 1e-3), (1e-5, 1e-2), (1e-4, 1e-1), (1e-3, 3e-1))
 MIN_PTS = 40                 # fewest survival points of each sample in the window
-SCALE_LEVEL = 0.1            # P(>x) that defines the scale s_beta of the joint fit
+# layout of the joint coefficients, "joint"/<arm>/"coef" in the output; t = beta/H_* minus
+# rate_ref, and the per-rate entries follow "rates"
+JOINT_LAYOUT = dict(
+    exponential="a, a', 1/x0 per rate: log S = a + a' t - x/x0",
+    gaussian="a, a', 1/x0^2 per rate: log S = a + a' t - (x/x0)^2",
+    stretched="c, c', m per rate: log(-log(S/P(>0))) = (c + c' t) log x + m, x0 = e^(-m/c)",
+    deltafit2="ln N, ln N', e mu, (e mu)', ln lam, ln lam', b, b', ln e per rate")
 F_MAX = 2.0 / 3.0            # maximal compaction f of Eq. (eq:compaction_nl), radiation
 TAIL_CUT = "p5"              # dbar_c: mean delta_c over the top 5% in x
 DC_FAST = 0.70               # constant fast threshold, used for a rate with no measured one
@@ -146,137 +157,161 @@ def fit_params(f):
 # joint fit over the rates, Eq. (eq:joint_fit)
 # ---------------------------------------------------------------------------
 
-def scale(x, n):
-    """x at which P(>x) of the descending sample falls to SCALE_LEVEL."""
-    return float(x[int(round(SCALE_LEVEL * n)) - 1])
-
-
-def scaled_points(samples):
-    """Window points of every rate in units of its scale: {rate: (nu, t, log S)}, with
-    t = beta/H_* minus the mean rate. Also returns the scales."""
+def window_points(samples):
+    """Window points of every rate: {rate: (x, t, log S)}, with t = beta/H_* minus the mean
+    rate. Also returns the mean rate."""
     rate_ref = float(np.mean(sorted(samples)))
-    points, scales = {}, {}
+    points = {}
     for beta in sorted(samples):
         x, n, win = samples[beta]
-        s = scale(x, n)
         S = np.arange(1, x.size + 1) / float(n)
         m = (S >= win[0]) & (S < win[1])
-        points[beta] = (x[m] / s, np.full(int(m.sum()), beta - rate_ref), np.log(S[m]))
-        scales[beta] = s
-    return points, scales, rate_ref
+        points[beta] = (x[m], np.full(int(m.sum()), beta - rate_ref), np.log(S[m]))
+    return points, rate_ref
 
 
-def design(form, nu, t, L):
-    """Linear least-squares rows of one rate. Exponential and Gaussian:
-    log S = a + a' t - (k + k' t) nu^(1 or 2). Compressed, with L = log(S/P(>0)):
-    log(-L) = (c + c' t) log nu + m + m' t."""
-    if form == "exponential":
-        return np.c_[np.ones_like(nu), t, -nu, -t * nu], L
-    if form == "gaussian":
-        return np.c_[np.ones_like(nu), t, -nu ** 2, -t * nu ** 2], L
+def design(form, x, t, L, i, k):
+    """Linear least-squares rows of rate number i out of k: two columns shared by the
+    rates, then one column per rate. Exponential and Gaussian:
+    log S = a + a' t - x^p/x0_i^p, p = 1 or 2. Compressed, with L = log(S/P(>0)):
+    log(-L) = (c + c' t) log x + m_i, m_i = -c log x0_i."""
+    if form in ("exponential", "gaussian"):
+        X = np.zeros((x.size, 2 + k))
+        X[:, 0], X[:, 1] = 1.0, t
+        X[:, 2 + i] = -x ** (1 if form == "exponential" else 2)
+        return X, L
     ok = L < 0
-    ln, tt = np.log(nu[ok]), t[ok]
-    return np.c_[ln, tt * ln, np.ones_like(ln), tt], np.log(-L[ok])
+    ln = np.log(x[ok])
+    X = np.zeros((ln.size, 2 + k))
+    X[:, 0], X[:, 1], X[:, 2 + i] = ln, t[ok] * ln, 1.0
+    return X, np.log(-L[ok])
 
 
 def linear_joint(form, points, lnP0=None):
-    rows = [design(form, nu, t, L if lnP0 is None else L - lnP0[b])
-            for b, (nu, t, L) in sorted(points.items())]
+    """Coefficients (shared, shared', one per rate) of design()."""
+    rates = sorted(points)
+    rows = [design(form, x, t, L if lnP0 is None else L - lnP0[b], i, len(rates))
+            for i, (b, (x, t, L)) in enumerate(sorted(points.items()))]
     X, y = zip(*rows)
     return np.linalg.lstsq(np.vstack(X), np.concatenate(y), rcond=None)[0]
 
 
-def deltafit2_at(q, t):
-    """DeltaFit2 parameters (ln N, e, mu, ln lam, b) at offset t, each linear in t. e and
-    b are floored at the lower bounds of deltapt.tails.fit."""
-    return (q[0] + q[5] * t, max(q[1] + q[6] * t, 0.05), q[2] + q[7] * t,
-            q[3] + q[8] * t, max(q[4] + q[9] * t, 0.15))
+def deltafit2_at(q, t, i):
+    """DeltaFit2 parameters (ln N, e, mu, ln lam, b) of rate number i. The inverse scale
+    e = exp(q[8 + i]) is one per rate. ln N, e mu, ln lam and b are linear in t, b floored
+    at the lower bound of deltapt.tails.fit."""
+    e = np.exp(q[8 + i])
+    return (q[0] + q[1] * t, e, (q[2] + q[3] * t) / e, q[4] + q[5] * t,
+            max(q[6] + q[7] * t, 0.15))
 
 
-def deltafit2_joint(samples):
-    """samples: list of (t, nu, log S). Multi-start least squares, as deltapt.tails.fit."""
+def deltafit2_joint(samples, starts):
+    """samples: list of (t, x, log S), one per rate. Least squares from each start."""
+    k = len(samples)
+
     def residual(q):
         out = []
-        for t, nu, L in samples:
+        for i, (t, x, L) in enumerate(samples):
             with np.errstate(all="ignore"):
-                out.append(np.log(np.maximum(deltafit2_survival(nu, *deltafit2_at(q, t)),
+                out.append(np.log(np.maximum(deltafit2_survival(x, *deltafit2_at(q, t, i)),
                                              1e-300)) - L)
         return np.concatenate(out)
-    lo = np.r_[-60, 0.05, -50, -25, 0.15, -20, -50, -20, -10, -2]
-    hi = np.r_[60, 2000, 50, 25, 8, 20, 50, 20, 10, 2]
+    lo = np.r_[-60, -20, -50, -20, -25, -10, 0.15, -2, np.full(k, np.log(0.05))]
+    hi = np.r_[60, 20, 50, 20, 25, 10, 8, 2, np.full(k, np.log(2000.0))]
     best = None
-    for e0 in (2.0, 5.0, 15.0):
-        for b0 in (0.6, 1.0, 1.5):
-            try:
-                r = least_squares(residual, np.r_[0.0, e0, 1.0, 0.0, b0, np.zeros(5)],
-                                  bounds=(lo, hi), max_nfev=3000)
-            except Exception:
-                continue
-            if best is None or r.cost < best.cost:
-                best = r
+    for q0 in starts:
+        try:
+            r = least_squares(residual, np.clip(q0, lo + 1e-9, hi - 1e-9), bounds=(lo, hi),
+                              max_nfev=5000)
+        except Exception:
+            continue
+        if best is None or r.cost < best.cost:
+            best = r
     return best
 
 
-def joint_fits(samples, n_df2=400):
-    """samples: {rate: (x descending, n, window)}. Returns {rate: fit} in the layout of
-    fit_rate(), with the parameters converted back to x, and the joint record."""
+def deltafit2_starts(rates, rate_ref, d2_rate):
+    """Starting points of deltafit2_joint() from the per-rate fits: the shared parameters
+    from a straight line through the per-rate values (and their mean), with b also started
+    at 0.6, 1 and 1.5."""
+    t = np.array([b - rate_ref for b in rates], float)
+    p = np.array([d2_rate[b] for b in rates], float)          # (ln N, e, mu, ln lam, b)
+    e = np.maximum(p[:, 1], 0.05)
+    shared = np.c_[p[:, 0], e * p[:, 2], p[:, 3], p[:, 4]]
+    line = [np.polyfit(t, shared[:, j], 1)[::-1] for j in range(4)]
+    flat = [np.r_[shared[:, j].mean(), 0.0] for j in range(4)]
+    starts = []
+    for sh in (line, flat):
+        for b0 in (None, 0.6, 1.0, 1.5):
+            s = [list(v) for v in sh]
+            if b0 is not None:
+                s[3] = [b0, 0.0]
+            starts.append(np.r_[np.concatenate(s), np.log(e)])
+    return starts
+
+
+def joint_fits(samples, d2_rate=None, n_df2=400):
+    """samples: {rate: (x descending, n, window)}, d2_rate: {rate: per-rate DeltaFit2
+    parameters} to start the joint DeltaFit2 from. Returns {rate: fit} in the layout of
+    fit_rate() and the joint record."""
+    rates = sorted(samples)
     lnP0 = {b: log_p0(x, n) for b, (x, n, _) in samples.items()}
-    points, scales, rate_ref = scaled_points(samples)
+    points, rate_ref = window_points(samples)
     coef = {"exponential": linear_joint("exponential", points),
             "gaussian": linear_joint("gaussian", points),
             "stretched": linear_joint("stretched", points, lnP0)}
     # DeltaFit2 is fitted to the whole survival of each rate, sampled evenly in log S
     df2_samples = []
-    for beta in sorted(samples):
+    for beta in rates:
         x, n, _ = samples[beta]
         idx = np.unique(np.round(np.geomspace(1, x.size, n_df2)).astype(int)) - 1
-        df2_samples.append((beta - rate_ref, x[idx] / scales[beta],
-                            np.log((idx + 1) / float(n))))
-    d2 = deltafit2_joint(df2_samples)
+        df2_samples.append((beta - rate_ref, x[idx], np.log((idx + 1) / float(n))))
+    d2 = None
+    if d2_rate and all(d2_rate.get(b) is not None for b in rates):
+        d2 = deltafit2_joint(df2_samples, deltafit2_starts(rates, rate_ref, d2_rate))
 
     out = {}
-    for i, beta in enumerate(sorted(samples)):
-        s, t = scales[beta], beta - rate_ref
+    pe, pg, pc = coef["exponential"], coef["gaussian"], coef["stretched"]
+    for i, beta in enumerate(rates):
+        t = beta - rate_ref
         _, _, win = samples[beta]
         xw = samples[beta][0][in_window(*samples[beta])]
-        pe, pg, pc = coef["exponential"], coef["gaussian"], coef["stretched"]
-        a_e, k_e = pe[0] + pe[1] * t, pe[2] + pe[3] * t
-        a_g, k_g = pg[0] + pg[1] * t, pg[2] + pg[3] * t
-        c, m = pc[0] + pc[1] * t, pc[2] + pc[3] * t
-        f = dict(p1=np.array([-k_e / s, a_e]), p2=np.array([-k_g / s ** 2, a_g]),
-                 c=float(c), x0=float(s * np.exp(-m / c)), lnA_c=float(lnP0[beta]),
-                 win=win, npts=int(xw.size), lam=float(k_e / s),
+        a_e, lam = pe[0] + pe[1] * t, pe[2 + i]
+        a_g, lam2 = pg[0] + pg[1] * t, pg[2 + i]
+        c = pc[0] + pc[1] * t
+        f = dict(p1=np.array([-lam, a_e]), p2=np.array([-lam2, a_g]),
+                 c=float(c), x0=float(np.exp(-pc[2 + i] / c)), lnA_c=float(lnP0[beta]),
+                 win=win, npts=int(xw.size), lam=float(lam),
                  xlo=float(xw.min()), xhi=float(xw.max()), d2=None)
         if d2 is not None:
-            lnN, e, mu, lnlam, b = deltafit2_at(d2.x, t)
-            p = np.array([lnN, e / s, mu * s, lnlam, b])
-            _, nu, L = df2_samples[i]
+            p = np.array(deltafit2_at(d2.x, t, i))
+            _, xs, L = df2_samples[i]
             with np.errstate(all="ignore"):
-                r = np.log(np.maximum(deltafit2_survival(nu * s, *p), 1e-300)) - L
-            f["d2"] = dict(p=p, lnN=float(lnN), eps=float(e / s), mu=float(mu * s),
-                           lam=float(np.exp(lnlam)), beta=float(b),
+                r = np.log(np.maximum(deltafit2_survival(xs, *p), 1e-300)) - L
+            f["d2"] = dict(p=p, lnN=float(p[0]), eps=float(p[1]), mu=float(p[2]),
+                           lam=float(np.exp(p[3])), beta=float(p[4]),
                            rms=float(np.sqrt(np.mean(r ** 2))),
                            S1=float(deltafit2_survival(np.array([1.0]), *p)[0]))
         out[beta] = f
     record = {k: [float(v) for v in coef[k]] for k in coef}
     if d2 is not None:
         record["deltafit2"] = [float(v) for v in d2.x]
-    joint = dict(rate_ref=rate_ref, scale_level=SCALE_LEVEL,
-                 scale={str(b): scales[b] for b in sorted(samples)}, coef=record)
+    joint = dict(rate_ref=rate_ref, rates=list(rates), coef=record,
+                 layout=JOINT_LAYOUT)
     return out, joint
 
 
 def joint_compressed(samples):
     """The compressed form of joint_fits() alone: {rate: (c, x0, log P(>0))}."""
     lnP0 = {b: log_p0(x, n) for b, (x, n, _) in samples.items()}
-    points, scales, rate_ref = scaled_points(samples)
+    points, rate_ref = window_points(samples)
     q = linear_joint("stretched", points, lnP0)
     out = {}
-    for beta in sorted(samples):
-        t = beta - rate_ref
-        c, m = q[0] + q[1] * t, q[2] + q[3] * t
-        out[beta] = (float(c), float(scales[beta] * np.exp(-m / c)), float(lnP0[beta]))
+    for i, beta in enumerate(sorted(samples)):
+        c = q[0] + q[1] * (beta - rate_ref)
+        out[beta] = (float(c), float(np.exp(-q[2 + i] / c)), float(lnP0[beta]))
     return out
+
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +390,10 @@ def run(scenario, nboot, workers):
 
     joint = {}
     for arm, rates in arms.items():
-        fits, joint[arm] = joint_fits({b: (d["x"], d["n"], d["per_rate"]["win"])
-                                       for b, d in rates.items()})
+        fits, joint[arm] = joint_fits(
+            {b: (d["x"], d["n"], d["per_rate"]["win"]) for b, d in rates.items()},
+            d2_rate={b: d["per_rate"]["d2"]["p"] if d["per_rate"].get("d2") else None
+                     for b, d in rates.items()})
         for b, d in rates.items():
             d["fit"] = fits[b]
             d["beta"] = abundances(fits[b], d["dc"])

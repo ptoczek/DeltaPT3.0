@@ -1,0 +1,136 @@
+--- a/functions.cpp	2026-12-06 20:15:16
++++ b/functions.cpp	2026-12-06 20:15:16
+@@ -74,6 +74,10 @@
+ // the history's own false vacuum, which narrows the distribution of delta^(C) and lowers
+ // its tail at finite J. With 3, J = 1000 matches tracking every bubble.
+ int g_latehist = getenv("PTL_LATEHIST") ? atoi(getenv("PTL_LATEHIST")) : 0;
++// PTL_NOWALL=1 (letter Fig. 3, walls off): <lap v>, <lap Pi>, <Pi> and <v> of the walls are
++// zero, late-bubble and constant parts included. The plasma keeps all of q_dyn. The
++// wall bookkeeping that only feeds these sources is skipped. Catalogue draws unchanged.
++int g_nowall = getenv("PTL_NOWALL") ? atoi(getenv("PTL_NOWALL")) : 0;
+ std::vector<double> g_GA3;                                  // Gamma(t) a(t)^3 on the grid, set by main
+ const std::vector<std::vector<double> >* g_Ftbg = nullptr;  // mean false-vacuum fraction, set by main
+ 
+\ No newline at end of file
+@@ -365,6 +369,7 @@
+         H = Ht[jt][1];
+         a = at[jt][1];
+ 
++        if (g_nowall) { boundary = 0.; Pi_s = 0.; LaplPi = 0.; v = 0.; } else { // PTL_NOWALL
+         double lh_b = 0., lh_LPi = 0., lh_v = 0., lh_Pi = 0.; // PTL_LATEHIST
+         if (g_latehist) { late_hist_sources(LH, jt, k, taut, at, Ht, gamma_w_vec, Fh, lh_b, lh_LPi, lh_v, lh_Pi); }
+         boundary = g_latehist ? lh_b : boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+\ No newline at end of file
+@@ -376,6 +381,7 @@
+         // (rho + P)v
+         v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
+         v += g_latehist ? lh_v : vJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
++        } // PTL_NOWALL
+ 
+         //cout << t << "   " << jb << endl;
+ 
+\ No newline at end of file
+@@ -385,6 +391,7 @@
+         rho = rhoRb + rhoVb;
+         P = rhoRb / 3.0 - rhoVb;
+ 
++        if (!g_nowall) { // PTL_NOWALL: wall bookkeeping and wall sources skipped
+         // compute \dot F_k^{\neq j}(t) * dt
+         if (jb == 0) {
+             dFshared.push_back(Row{1., 0.}); // no inserted bubbles yet: only the shared history exists
+\ No newline at end of file
+@@ -500,12 +507,14 @@
+             rho_w += siggam_v * A_in / (a * a) / (4. * PI / (3. * k * k * k));
+         }
+ 
++        } // PTL_NOWALL
++
+         // --- bubble insertion: from a fixed history (histin) or by random sampling ---
+         // add_bubble: used ONLY by the random-sampling paths (histout / normal). It inserts a
+         // freshly nucleated/entering bubble at the current timestep jt and, if recording, stores
+         // the L-INDEPENDENT physical nucleation time eta_nuc = taut[jt] - max(0, d - 1/k).
+         auto add_bubble = [&](double dval) {
+-            take_shared(jb); // CONV_TEST PATCH: this bubble's own F^{neq j} history starts as the shared one
++            if (!g_nowall) take_shared(jb); // CONV_TEST PATCH: this bubble's own F^{neq j} history starts as the shared one
+             tauj.push_back(taut[jt][1]);
+             dj.push_back(dval);
+             rj.push_back(0.0);
+\ No newline at end of file
+@@ -515,9 +524,11 @@
+             else { // outside
+                 jtn.push_back(finditerG(tauj[jb] - dj[jb] + 1. / k, taut));
+                 if (jtn[jb] == jt) { jtn[jb] -= 1; }
++                if (!g_nowall) { // PTL_NOWALL
+                 vector<double> gc0 = gamma_c_at_t(jt, jtn[jb], taut, at, Ht, gamma_w_vec);
+                 Sfrag[jb] = 0.;
+                 for (int jc = 0; jc < (int)gc0.size(); jc++) { Sfrag[jb] += dFnotj[jb][jc + jtn[jb] + 1][1] * gc0[jc]; }
++                } // PTL_NOWALL
+             }
+             if (histout != nullptr) {
+                 double eta_nuc = taut[jt][1] - max(0., dval - 1. / k); // physical nucleation conformal time (L-independent)
+\ No newline at end of file
+@@ -543,7 +554,7 @@
+             while (hist_ptr < hist_order.size() && jt_entry_hist[hist_order[hist_ptr]] <= jt && jb < J
+                    && !(g_jcut && g_jt_split >= 0 && jt_entry_hist[hist_order[hist_ptr]] >= g_jt_split)) {
+                 const int hi = hist_order[hist_ptr];
+-                take_shared(jb); // CONV_TEST PATCH
++                if (!g_nowall) take_shared(jb); // CONV_TEST PATCH
+                 const double eta_nuc = (*histin)[hi][0];
+                 const double dval = (*histin)[hi][1];
+                 const double off = max(0., dval - 1. / k); // outside-offset for THIS sphere
+\ No newline at end of file
+@@ -553,7 +564,7 @@
+                 rj.push_back((taut[jt][1] - eta_nuc) - off); // R_n = rj + off = taut[jt] - eta_nuc (sub-timestep exact)
+                 jtn.push_back(jtn_val);
+                 Sfrag[jb] = 0.;
+-                const int gsz = (int)gamma_w_vec[jtn_val].size();
++                const int gsz = g_nowall ? 0 : (int)gamma_w_vec[jtn_val].size(); // PTL_NOWALL: no fragments
+                 const int dfsz = (int)dFnotj[jb].size(); // dFnotj (the F^{neq j} history) freezes at the end of the transition
+                 if (gsz > 0 && jt > jtn_val) { // collision fragments only exist over the tabulated wall window
+                     int jtcap = (jt - jtn_val > gsz - 1) ? (jtn_val + gsz - 1) : jt;
+\ No newline at end of file
+--- a/main_PT_Lscan.cpp	2026-12-06 20:15:16
++++ b/main_PT_Lscan.cpp	2026-12-06 20:15:16
+@@ -47,6 +47,8 @@
+ 
+ static int env_int(const char* n, int d) { const char* e = getenv(n); return (e && *e) ? atoi(e) : d; }
+ static double env_dbl(const char* n, double d) { const char* e = getenv(n); return (e && *e) ? atof(e) : d; }
++// PTL_NOWALL=1: the wall kernels are not needed (functions.cpp zeroes the wall sources)
++static const bool g_nowall_main = env_int("PTL_NOWALL", 0) != 0;
+ 
+ // Everything rhoevolutionNG_new needs that depends ONLY on k. Built once per
+ // (chunk, rung) and reused across every realisation in the chunk.
+@@ -108,8 +110,8 @@
+     // ---- k-independent kernels: once for the WHOLE run ----------------------
+     vector<vector<double> > avgvtab, avgPitab;
+     {
+-        thread a([&]() { avgv (Gamma, Ft, taut, at, Ht, rhoRt, gamma_w, avgvtab ); });
+-        thread b([&]() { avgPi(Gamma, Ft, taut, at, Ht, rhoRt, gamma_w, avgPitab); });
++        thread a([&]() { if (!g_nowall_main) avgv (Gamma, Ft, taut, at, Ht, rhoRt, gamma_w, avgvtab ); });
++        thread b([&]() { if (!g_nowall_main) avgPi(Gamma, Ft, taut, at, Ht, rhoRt, gamma_w, avgPitab); });
+         a.join(); b.join();
+     }
+ 
+@@ -287,10 +289,10 @@
+                           vector<vector<double> >& ttau_, vector<vector<double> >& gw_) {
+         P.Nk = Nbark(Gamma, k, Ft_, taut_, at_);
+         thread th_pd([&]() { P.pdk = ddist(Gamma, k, jdmax, Ft_, taut_, at_, ttau_); });
+-        thread th_b ([&]() { P.bt  = boundary_term_fun(Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
+-        thread th_l ([&]() { P.lpt = LaplPi_term_fun (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
+-        thread th_v ([&]() { P.vt  = v_term_fun      (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
+-        thread th_p ([&]() { P.pit = Pi_term_fun     (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
++        thread th_b ([&]() { if (!g_nowall_main) P.bt  = boundary_term_fun(Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
++        thread th_l ([&]() { if (!g_nowall_main) P.lpt = LaplPi_term_fun (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
++        thread th_v ([&]() { if (!g_nowall_main) P.vt  = v_term_fun      (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
++        thread th_p ([&]() { if (!g_nowall_main) P.pit = Pi_term_fun     (Gamma, k, J + 1, P.Nk, at_, Ht_, taut_, Ft_, gw_); });
+         th_pd.join();
+         P.FkW = Fk2(P.Nk, P.pdk, k, J + 1, taut_);
+         th_b.join(); th_l.join(); th_v.join(); th_p.join();
+@@ -560,6 +562,7 @@
+         for (int i = 0; i < nk; i++) m << "k " << i << " " << kvec[i] << " " << tevec[i] << "\n";
+         // CONV_TEST PATCH: mean number of explicitly treated bubbles per rung, and in the catalogue
+         m << "jcut " << g_jcut << "\n";
++        if (g_nowall_main) { m << "nowall 1\n"; } // PTL_NOWALL
+         if (g_latehist) { m << "latehist " << g_latehist << "\n"; } // recorded only when on, so default metadata are unchanged
+         m << "jbmean_gen " << jbsum[nk] / max(1, Nsim) << "\n";
+         for (int i = 0; i < nk; i++) m << "jbmean " << i << " " << jbsum[i] / max(1, Nsim) << "\n";

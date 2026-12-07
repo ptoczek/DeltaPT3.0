@@ -5,13 +5,16 @@ side of each curve is to its right. The points are the precise estimate with the
 compressed exponential of Eq. (eq:compressed) fitted jointly over the rates. f_PBH
 follows from Eq. (eq:fPBH), with beta_PBH weighted by the tail average
 xi = <[H(t_L)/H_*]^{1/2}> of Eq. (eq:Omega_PBH) of the long paper. The lines interpolate
-the points in log10 T_reh (PCHIP). Scenario B shades its excluded region.
+the points in log10 T_reh (PCHIP). Scenario B shades its excluded region. The scenario A
+points at the rates of deltapt.bounds.HIGH_RATES, above the computed ones, are the
+precise points of the long paper's Fig. fig:bound_treh, from 1e4 fast histories per rate
+(pipeline/highrate.py).
 The dotted lines are the earlier bounds of Gouttenoire and Volansky and of Lewicki,
 Toczek and Vaskonen, labelled along the curves. The arrow marks the bound of
 Franciolini, Gouttenoire and Jinno, which lies below the panel. The top axis gives the
 peak mass of Eq. (eq:mass).
 
-Inputs: data/reduced/{tail_fits_A, tail_fits_B, xi_tail}.json and
+Inputs: data/reduced/{tail_fits_A, tail_fits_B, xi_tail, highrate_A}.json and
 data/external/ltv2402_bound_digitised.json.
 Run: python figures/letter/letter_bound_flipped.py [--out DIR]
 """
@@ -25,12 +28,12 @@ from matplotlib.ticker import FixedLocator, LogLocator, NullFormatter
 
 from deltapt import bounds
 from deltapt.bounds import COLOR_A, COLOR_B, COLOR_FGJ, COLOR_GV, COLOR_LTV
-from deltapt.files import save_figure
+from deltapt.files import load_json, save_figure
 from deltapt.style import LETTER_FIGSIZE, apply_letter_style
 
 T_LO, T_HI = 1e-4, 1e16            # panel range in T_reh [GeV]
-Y_HI = 8.3                         # top of the panel, the bottom is the slowest computed rate
-Y_EXT_A = 8.5                      # the scenario A line runs up to this rate, above the top
+Y_HI = 11.5                        # top of the panel, the bottom is the slowest computed rate
+Y_EXT_A = 12.0                     # the scenario A line runs up to this rate, above the top
 GV_BETA_MAX = 12.0                 # upper end of the root search for the GV bound
 TXT = 17.0                         # one size for every word on the canvas (axis-label size)
 LW_P = 2.6
@@ -40,14 +43,16 @@ LS_REF = (0, (0.01, 2.0))          # both dotted, round dots, told apart by colo
 FGJ_LOG10_T = 1.5                  # log10 T_reh [GeV] of the arrow marking the FGJ bound
 
 
-def label_along(ax, x_log, y_of, text, color, above, size):
+def label_along(ax, x_log, y_of, text, color, above, size, shift=(0.0, 0.0)):
     """A label written along the curve y_of(log10 T) at log10 T = x_log, rotated to the
-    slope of the curve on screen measured over +-0.6 decades, set just above or below it.
+    slope of the curve on screen measured over +-0.6 decades, set just above or below it
+    and moved by `shift` points after the rotation.
     Call it once the limits and scales of the axes are set."""
     p0 = ax.transData.transform((10.0 ** (x_log - 0.6), y_of(x_log - 0.6)))
     p1 = ax.transData.transform((10.0 ** (x_log + 0.6), y_of(x_log + 0.6)))
     angle = np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0]))
-    return ax.annotate(text, xy=(10.0 ** x_log, y_of(x_log)), xytext=(0, 6 if above else -10),
+    return ax.annotate(text, xy=(10.0 ** x_log, y_of(x_log)),
+                       xytext=(shift[0], (6 if above else -10) + shift[1]),
                        textcoords="offset points", ha="center",
                        va="bottom" if above else "top", rotation=angle,
                        rotation_mode="anchor", fontsize=size, color=color, zorder=6)
@@ -61,6 +66,7 @@ def main():
     fits, xi = bounds.load_inputs()
     rates = {s: bounds.computed_rates(fits[s]) for s in ("A", "B")}
     treh = {s: bounds.treh_bound(fits[s], xi, s, "precise", rates[s]) for s in ("A", "B")}
+    high = load_json("reduced", "highrate_A.json")["rates"]
     y_lo = min(rates["B"])
 
     apply_letter_style()
@@ -101,9 +107,15 @@ def main():
         ax.plot(t[ins], np.array(rates[s], float)[ins], ls="none", marker="o", ms=MS,
                 color=col, mec=col, mfc=col, mew=MEW, zorder=6, clip_on=False)
 
+    # Scenario A above the computed rates, precise estimate of the joint fit over 6 to 12
+    # (pipeline/highrate.py), drawn like the other rates.
+    for b in bounds.HIGH_RATES:
+        ax.plot(10.0 ** high[str(b)]["log10_T_precise"], b, ls="none", marker="o", ms=MS,
+                color=COLOR_A, mec=COLOR_A, mew=MEW, zorder=6)
+
     ax.text(10 ** 8.5, 4.4, r"$f_{\rm PBH}>1$", fontsize=TXT, color=bounds.COLOR_B_TEXT,
             ha="center", va="center", zorder=6)
-    ax.text(10 ** -2.0, 5.85, "scenario A", fontsize=TXT, color=COLOR_A, ha="left",
+    ax.text(10 ** -2.0, 8.4, "scenario A", fontsize=TXT, color=COLOR_A, ha="left",
             va="center", zorder=6)
     ax.text(10 ** 15.7, 5.55, "scenario B", fontsize=TXT, color=COLOR_B, ha="right",
             va="center", zorder=6)
@@ -136,8 +148,10 @@ def main():
 
     label_along(ax, 4.8, lambda v: float(np.interp(v, x_ltv, y_ltv)),
                 "Lewicki, Toczek, Vaskonen 2024", COLOR_LTV, False, 0.6 * TXT)
+    # Moved 1 mm left and 1 mm down on the page (4.32 pt on the canvas, which is set at
+    # 0.48 textwidth), away from the right edge of the frame.
     label_along(ax, 12.6, lambda v: bounds.gv_beta(v, GV_BETA_MAX),
-                "Gouttenoire, Volansky 2023", COLOR_GV, True, 0.6 * TXT)
+                "Gouttenoire, Volansky 2023", COLOR_GV, True, 0.6 * TXT, shift=(-4.32, -4.32))
 
     save_figure(fig, "letter_bound_flipped.pdf", args.out)
 

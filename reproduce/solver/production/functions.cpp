@@ -59,6 +59,128 @@ int g_jb_capped_at = -1;
 // into a concentric smaller ball is never earlier than into the generation
 // ball) and the mean field is exactly {entry_k >= t_c}: a partition.
 int g_jcut = 0;
+
+// ---- Late-bubble sources with the history's own false-vacuum fraction -------------
+// PTL_LATEHIST selects how the four sources of the bubbles j > J (App. D/E of the paper)
+// are computed:
+//   0  tables built once per ball with the ENSEMBLE MEAN false-vacuum fraction Ft, in the
+//      wall-energy factor F gamma_w - S_c and in the collision sum S_c (default, the
+//      published runs)
+//   1  the same sums at run time with the mean Ft (reproduces 0, check only)
+//   2  as 1, lagged one step (size of the lag, check only)
+//   3  run time with the false-vacuum fraction of the history being evolved,
+//      F = F_S F_W of the ball, lagged one step (recommended)
+// With 0 the late sources are the same in every history and miss the part that follows
+// the history's own false vacuum, which narrows the distribution of delta^(C) and lowers
+// its tail at finite J. With 3, J = 1000 matches tracking every bubble.
+int g_latehist = getenv("PTL_LATEHIST") ? atoi(getenv("PTL_LATEHIST")) : 0;
+std::vector<double> g_GA3;                                  // Gamma(t) a(t)^3 on the grid, set by main
+const std::vector<std::vector<double> >* g_Ftbg = nullptr;  // mean false-vacuum fraction, set by main
+
+struct LateHist {
+    int jt0 = -1, jt_end = -1, rec_cut = -1;
+    bool init = false;
+    std::vector<double> Srem, Srec;
+};
+
+static inline double late_F(int mode, const std::vector<double>& Fh, int m) {
+    return (mode == 3) ? Fh[m] : (*g_Ftbg)[m][1];
+}
+
+// late sources at step jt, same expressions and summation order as the *_term_fun tables
+static void late_hist_sources(LateHist& L, int jt, const double k,
+                              std::vector<std::vector<double> >& taut, std::vector<std::vector<double> >& at,
+                              std::vector<std::vector<double> >& Ht, std::vector<std::vector<double> >& gamma_w_vec,
+                              const std::vector<double>& Fh,
+                              double& lb, double& lLPi, double& lv, double& lPi) {
+    lb = 0.; lLPi = 0.; lv = 0.; lPi = 0.;
+    const int mode = g_latehist;
+    const int jt0 = L.jt0;
+    if (jt <= jt0) { return; }
+    const int lag = (mode >= 2) ? 1 : 0;
+    if (!L.init) {
+        L.Srem.assign(jt0, 0.);
+        for (int jt_n = 0; jt_n < jt0; jt_n++) {
+            std::vector<double> gc = gamma_c_at_t(jt0, jt_n, taut, at, Ht, gamma_w_vec);
+            double S_c = 0.;
+            for (int i0 = 0; i0 < (int)gc.size(); i0++) {
+                const int m = jt_n + i0 + 1;
+                S_c += gc[i0] * (late_F(mode, Fh, m) - late_F(mode, Fh, m - 1));
+            }
+            L.Srem[jt_n] = S_c;
+        }
+        L.rec_cut = (int)taut.size();
+        for (int jt_n = jt0; jt_n < (int)taut.size(); jt_n++) { if (gamma_w_vec[jt_n].empty()) { L.rec_cut = jt_n; break; } }
+        L.Srec.assign(L.jt_end - jt0 + 2, 0.);
+        L.init = true;
+    }
+    const int m = jt - lag;
+    const double Fcur = late_F(mode, Fh, m);
+    const double dFcur = (lag && m <= jt0) ? 0. : (late_F(mode, Fh, m) - late_F(mode, Fh, m - 1));
+    const double dt = taut[1][0] - taut[0][0];
+    const double dR = taut[jt][1] - taut[jt - 1][1];
+    const double Rtt0 = radius(taut[jt][1], taut[jt0][1]);
+    double energy_sum;
+    for (int jt_n = 0; jt_n < jt0; jt_n++) {
+        const double GA3n = g_GA3[jt_n];
+        const double Rt0tn = radius(taut[jt0][1], taut[jt_n][1]);
+        const double Rttn = radius(taut[jt][1], taut[jt_n][1]);
+        double& S_c = L.Srem[jt_n];
+#ifdef SCEN_A
+        S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+#endif
+        if (Fcur > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+            S_c += gamma_w_vec[jt_n][jt - jt_n] * dFcur;
+        }
+#ifdef SCEN_A
+        energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Fcur * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+#else
+        energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Fcur * gamma_w_vec[jt_n][jt - jt_n] : 0.);
+#endif
+        if (Rtt0 <= 2. / k) {
+            lb += 3 * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 2.0)) * Rtt0 * (2. / k - Rtt0) * dt * (Rttn + Rt0tn) * (2. / k + Rttn + Rt0tn) * GA3n * energy_sum;
+        }
+        if (Rtt0 <= 2 / k) {
+            lLPi += 3 * PI * pow(k, 3.0) / (4 * pow(at[jt][1], 1.0)) * GA3n * (1. / Rttn) * (1./6.) * Rtt0 * Rtt0 * dt * pow(Rttn + Rt0tn, 2.0) * (6. * pow(k, -2.0) + 6. * Rt0tn / k - Rtt0 * (Rttn + Rt0tn)) * energy_sum;
+        }
+        else {
+            lLPi += 4. * PI / (at[jt][1] * Rttn) * pow(Rt0tn + 1. / k, 3.0) * dt * GA3n * energy_sum;
+        }
+        if (Rtt0 <= 2 / k) {
+            lv -= PI * k / (24 * at[jt][1]) * pow(Rtt0, 3.0) * ( (3. * Rttn + Rt0tn) * (6. + k * Rt0tn * (6. + k * Rt0tn)) - (Rttn + 3. * Rt0tn) * k * k * Rttn * Rttn ) * dt * GA3n * energy_sum;
+        }
+        else {
+            lv -= 4. * PI / (3. * at[jt][1]) * (pow(Rttn, 3.0) - pow(Rt0tn + 1. / k, 3.0)) * dt * GA3n * energy_sum;
+        }
+        if (Rtt0 <= 2 / k) {
+            lPi += PI * k / (960 * at[jt][1]) * pow(Rtt0, 4.0) * (24. * (1. + k * Rt0tn) * (5. * Rttn + 4. * Rt0tn + Rt0tn * Rt0tn / Rttn) - k * k * (Rttn + Rt0tn) * (5. * Rttn * Rttn + 15. * Rttn * Rt0tn - 25. * Rt0tn * Rt0tn + 3. * pow(Rt0tn, 3.0) / Rttn) - 2. * k * k * pow(Rt0tn, 3.0) * (5. * Rttn - 3. * Rt0tn) / Rttn) * dt * GA3n * energy_sum;
+        }
+        else {
+            const double dstar = Rt0tn + 1. / k;
+            lPi += 2. * PI / (15. * at[jt][1] * Rttn) * (2. * pow(Rttn, 5.0) - pow(dstar, 3.0) * (5. * Rttn * Rttn - 3. * dstar * dstar - 3. / (k * k))) * dt * GA3n * energy_sum;
+        }
+    }
+    const int jn_hi = std::min(jt - 1, L.rec_cut - 1);
+    for (int jt_n = jt0; jt_n <= jn_hi; jt_n++) {
+        const double GA3n = g_GA3[jt_n];
+        const double Rttn = radius(taut[jt][1], taut[jt_n][1]);
+        double& S_c = L.Srec[jt_n - jt0];
+#ifdef SCEN_A
+        S_c -= dR * (2. * S_c / Rttn) * (1 + 3 * Rttn * at[jt][1] * Ht[jt][1] / 2);
+#endif
+        if (Fcur > 1e-10 && (jt - jt_n) < (int)gamma_w_vec[jt_n].size()) {
+            S_c += gamma_w_vec[jt_n][jt - jt_n] * dFcur;
+        }
+#ifdef SCEN_A
+        energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Fcur * gamma_w_vec[jt_n][jt - jt_n] : 0.) - S_c;
+#else
+        energy_sum = ((jt - jt_n) < (int)gamma_w_vec[jt_n].size() ? Fcur * gamma_w_vec[jt_n][jt - jt_n] : 0.);
+#endif
+        lv -= 4. * PI / (3. * at[jt][1]) * pow(Rttn, 3.0) * dt * GA3n * energy_sum;
+        lPi += 4. * PI / (15. * at[jt][1]) * pow(Rttn, 4.0) * dt * GA3n * energy_sum;
+    }
+}
+
 // number of explicitly treated bubbles at the end of the last evolution run on
 // this thread (diagnostic, per-rung mean printed by the driver)
 thread_local int g_tl_jb_end = 0;
@@ -166,6 +288,11 @@ void rhoevolutionNG_new(vector<vector<double> >& F, vector<vector<double> >& del
     double Pi_s_full = 0., LaplPi_full = 0., rho_w = 0., siggam_v, A_in, R_nw;
     double q_dyn = 0., flux_f = 0.; // dynamical total momentum and plasma flux
     double tau, H, a, FS, rhoV, rhoVb, rhoRb, rho, P, deltarhoV0, dPsi, boundary, boundary_temp, Fnotj0, v;
+    // PTL_LATEHIST: state of the run-time late sources and this history's false-vacuum fraction
+    LateHist LH;
+    LH.jt0 = split_index(N, J + 1);   // the tables are built with J + 1, see build_prep
+    LH.jt_end = (g_jt_stop > 0) ? std::min(g_jt_stop, (int)at.size() - 1) : (int)at.size() - 1;
+    std::vector<double> Fh(g_latehist ? at.size() : 0, 1.0);
     double dR, R_n, dA;
     int Nbubbles; // in case we nucleate >1 bubble at a single timestep
     vector<double> tauj, dj, rj;
@@ -238,15 +365,17 @@ void rhoevolutionNG_new(vector<vector<double> >& F, vector<vector<double> >& del
         H = Ht[jt][1];
         a = at[jt][1];
 
-        boundary = boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
+        double lh_b = 0., lh_LPi = 0., lh_v = 0., lh_Pi = 0.; // PTL_LATEHIST
+        if (g_latehist) { late_hist_sources(LH, jt, k, taut, at, Ht, gamma_w_vec, Fh, lh_b, lh_LPi, lh_v, lh_Pi); }
+        boundary = g_latehist ? lh_b : boundaryJ[jt][1]; // add the contribution from j>j_c bubbles
 
         Pi_s = -Pibkgt[jt][1]; // add the constant term in the anisotropic stress scalar potential
-        Pi_s += PiJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
-        LaplPi = LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
+        Pi_s += g_latehist ? lh_Pi : PiJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+        LaplPi = g_latehist ? lh_LPi : LaplPiJ[jt][1]; // add the contribution from j>j_c bubbles
 
         // (rho + P)v
         v = -vbkgt[jt][1]; // add the constant term in the scalar velocity potential
-        v += vJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
+        v += g_latehist ? lh_v : vJ[jt][1]; // add the contribution from j>j_c bubbles <- switched off, bc sth is wrong
 
         //cout << t << "   " << jb << endl;
 
@@ -467,6 +596,7 @@ void rhoevolutionNG_new(vector<vector<double> >& F, vector<vector<double> >& del
             FS *= 1.0 - Vfrac(rj[j], dj[j], k);
         }
         rhoV = rhoV0 * FS * FW[jt][1];
+        if (g_latehist) { Fh[jt] = FS * FW[jt][1]; } // PTL_LATEHIST
 
         deltarhoV0 = deltarhoV; // in previous timestep
         deltarhoV = rhoV - rhoVb;

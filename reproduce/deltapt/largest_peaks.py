@@ -1,4 +1,4 @@
-"""Panel of the ten largest compaction peaks, shared by compaction_betascan and letter_compaction.
+"""Panel of the ten largest compaction peaks, drawn by compaction_betascan.
 
 draw_largest_peaks() draws, for one scenario and rate of data/reduced/largest_peaks.json,
 the profile C(L, t_L) of each of the ten histories, a dot at its peak (L_max, C_max) and a

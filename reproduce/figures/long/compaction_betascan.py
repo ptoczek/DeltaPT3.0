@@ -5,7 +5,7 @@ ball at its own horizon crossing, Eq. (eq:compaction_nl), for the ten histories 
 largest peak. Dots mark (L_max, C(L_max)), Eq. (eq:Lmax_def), and diamonds the threshold
 C_c of each history, Eq. (eq:egs_threshold). The grey band and line are the 16-84 range
 and the mean of C_c over the 5% of histories with the largest x. The figure uses the
-letter style, so that it matches letter_compaction.
+letter style.
 
 Inputs: data/reduced/largest_peaks.json, data/reduced/tail_threshold_{A,B}.json.
 Run: python figures/long/compaction_betascan.py [--out DIR]

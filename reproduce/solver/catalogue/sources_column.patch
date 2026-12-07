@@ -1,0 +1,39 @@
+# Momentum-flux source column used to write data/catalogue/dense/profile_{A,B}_g1692999.dat.
+# Apply inside a copy of catalogue/ with 'patch -p0'. profbatch then appends a twelfth
+# column, Sv, to the profile table: the momentum-flux source of delta rho^(C), Eq.
+# (eq:contCG), Sv = -(rho + p) <nabla^2 v>_L/(a calH). Scenario A stores it already as
+# Boundary. In scenario B the patch adds the plasma flux L^-2 <q_pl>_L/a, Eq. (eq:sysB),
+# so that Sv is the full source in both closures. The evolution is unchanged: the first
+# eleven columns are the same as without the patch.
+--- src_A/main_CL_global.cpp
++++ src_A/main_CL_global.cpp
+@@ -449,7 +449,7 @@
+         // ---- headers + background, once per id -------------------------------
+         for (int m = 0; m < M; m++) {
+             ofstream fo((outdir+"profile_"+tag+"_"+ids[m]+".dat").c_str());
+-            fo << "# t  L  k  deltaC  q(=v)  F  Pi  phi  psi  LaplPi  dp   (id=" << ids[m]
++            fo << "# t  L  k  deltaC  q(=v)  F  Pi  phi  psi  LaplPi  dp  Sv   (id=" << ids[m]
+                << ", tag=" << tag << ", from catalogue file " << paths[m] << ")\n";
+             if (!fo) { cerr << "FATAL: cannot write " << outdir << "profile_" << tag << "_" << ids[m] << ".dat\n"; return 4; }
+         }
+@@ -507,7 +507,7 @@
+                           fo << tr.dC[jt][0] << " " << Lvec[i] << " " << kvec[i] << " " << tr.dC[jt][1] << " "
+                              << tr.v[jt][1] << " " << tr.F[jt][1] << " " << tr.Pi[jt][1] << " "
+                              << tr.phi[jt][1] << " " << tr.psi[jt][1] << " "
+-                             << tr.LPi[jt][1] << " " << tr.dP[jt][1] << "\n";
++                             << tr.LPi[jt][1] << " " << tr.dP[jt][1] << " " << tr.B[jt][1] << "\n";
+                       if (!fo) { cerr << "FATAL: append failed for " << ids[m] << "\n"; std::abort(); } }
+                     double* C = &comp[((size_t)m*Ns+i)*11];
+                     double dctk = interpolate(tkv[i], tr.dC);
+--- src_B/functions.cpp
++++ src_B/functions.cpp
+@@ -452,7 +452,7 @@
+         tmp[1] = Psi - a * H * q_dyn / (rho + P); // comoving curvature with the dynamical momentum
+         R.push_back(tmp);
+ 
+-        tmp[1] = boundary;
++        tmp[1] = boundary + flux_f; // full momentum-flux source of deltarho_C, plasma included
+         Boundary.push_back(tmp);
+ 
+ 
+\ No newline at end of file

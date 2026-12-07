@@ -3,7 +3,8 @@
 One panel per rate. Each point is one history, at (delta, delta_c): the density contrast
 on its collapse scale at re-entry and the linear threshold of its own profile,
 Eq. (eq:dc_linear). Collapse is delta >= delta_c, the shaded half below the diagonal, and
-the histories that reach it are circled.
+the histories that reach it are circled. The right axis of the right column reads the same
+threshold as the non-linear compaction C_c = delta_c - delta_c^2/(4f), Eq. (eq:C_delta_map).
 
 Inputs: data/reduced/precise_{A,B}.json. Run: python figures/long/deltaCc_vs_deltaC.py [--out DIR]
 """
@@ -15,14 +16,28 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.ticker import MultipleLocator
 
 from deltapt.files import load_json, save_figure
 from deltapt.style import apply_paper_style
+from deltapt.threshold import F_W
 
 RATES = (3, 4, 5, 6)
 SCENARIOS = ("A", "B")
 COLORS = {"A": "#0072B2", "B": "#D55E00"}      # Okabe-Ito blue and vermillion
 SHADE = dict(color="0.55", alpha=0.10)          # the collapse region
+
+
+def compaction_of(d):
+    """Non-linear compaction of a linear contrast, C = delta - delta^2/(4f), Eq. (eq:C_delta_map)."""
+    d = np.asarray(d, float)
+    return d - d * d / (4.0 * F_W)
+
+
+def contrast_of(C):
+    """Its inverse on the growing branch delta < 2f, Eq. (eq:dc_linear)."""
+    C = np.minimum(np.asarray(C, float), F_W)
+    return 2.0 * F_W * (1.0 - np.sqrt(1.0 - C / F_W))
 
 
 def main():
@@ -70,9 +85,19 @@ def main():
         for spine in ax.spines.values():
             spine.set_color("0.45")
         if j >= 2:
-            ax.set_xlabel(r"$\delta^{(C)}(t_L,\,L_{\rm max})$")
+            ax.set_xlabel(r"linear contrast density $\delta^{(C)}(t_L,\,L_{\rm max})$")
         if j % 2 == 0:
-            ax.set_ylabel(r"$\delta^{(C)}_c$")
+            ax.set_ylabel(r"linear threshold $\delta^{(C)}_c$")
+        # the same threshold, read as the non-linear compaction, replaces the mirrored
+        # delta_c ticks on the right spine of every panel, labelled in the right column
+        ax.tick_params(axis="y", which="both", right=False)
+        sec = ax.secondary_yaxis("right", functions=(compaction_of, contrast_of))
+        sec.yaxis.set_major_locator(MultipleLocator(0.1))
+        sec.yaxis.set_minor_locator(MultipleLocator(0.05))
+        sec.tick_params(axis="y", which="both", direction="in", labelright=j % 2 == 1)
+        sec.spines["right"].set_color("0.45")
+        if j % 2 == 1:
+            sec.set_ylabel(r"non-linear threshold $C_c$")
 
     handles = [Line2D([], [], marker="o", ls="none", ms=5.0, color=COLORS[sc],
                       label="scenario %s" % sc) for sc in SCENARIOS]

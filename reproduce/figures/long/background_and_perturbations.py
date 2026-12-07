@@ -3,8 +3,10 @@
 Panel (a) is the background of the beta/H_* = 5 catalogue run: rho_V/rho, rho_R/rho,
 Fbar, the equation of state w and the adiabatic sound speed c_s^2 = dp/drho. It comes
 from RefBackground, which re-runs the solver's background integrator on its own time
-step. Panel (b) is |X| for delta^(C), R, Phi and Pi on one ball of that history, for
-scenario B, Eq. (eq:sysB), solid, and scenario A, Eq. (eq:sysA), dashed. Both closures
+step. Panel (b) is |X| for delta^(C), R, Phi and Pi on one ball of that history, with the
+Euler-evolved momentum <q>_L, for scenario B, Eq. (eq:sysB), solid, and scenario A,
+Eq. (eq:sysA), dashed. The momentum is drawn as calH <q>_L/rho
+(deltapt.kinetic.ball_perturbations), since rho + p vanishes in vacuum domination. Both closures
 are run on the same catalogue, so every difference between a solid and a dashed curve
 is the closure. The vertical lines are the nucleations of the bubbles j = 5, 18 and 100,
 counted in order of arrival at D_L as in sigmagamma_avg, which all nucleate inside D_L,
@@ -29,7 +31,7 @@ from deltapt.catalogue import (CSTAR, L_BALL, WALLS_INSIDE, arrival_eta, load_ca
                                t_max, t_reentry)
 from deltapt.conformal import add_conformal_axis
 from deltapt.files import save_figure
-from deltapt.kinetic import load_profile
+from deltapt.kinetic import ball_perturbations, load_profile
 from deltapt.style import apply_paper_style
 
 JMARK = WALLS_INSIDE            # ranks j, in order of arrival, of the nucleations marked
@@ -39,24 +41,13 @@ TLO, THI = -0.5, 4.0            # window in t H_*
 C_RV, C_RR, C_F = "#14285F", "#E8912F", "#6FA95C"
 C_W, C_CS = "#1C5A79", "#C8371F"
 C_DC, C_R, C_PHI, C_PI = "#0072B2", "#D55E00", "#009E73", "#7B3294"
+# the momentum next to R, which it enters
+C_Q = "#E69F00"
 C_NUC = "#8E1F48"
 C_CLOS = "0.25"                 # neutral ink of the closure legend
 LS_A = (0, (4.0, 2.0))          # scenario A, dashed
 LW = 1.8
 TAG_Y = 0.935                   # panel tags, axes fraction, top-aligned
-
-
-def perturbations(prof, iL, calH, rho, p):
-    """delta^(C), R, Phi and Pi on the ball iL of a profile table.
-
-    R = Psi - calH q/(rho + p), Eq. (eq:R_def). The solver's Pi column is
-    (rho + p) <Pi>_L / calH^2, the combination that enters Phi = Psi - 8 pi a^2 Pi_column,
-    Eq. (eq:sysA), so <Pi>_L is that column times calH^2/(rho + p).
-    """
-    return {"dC": prof["deltaC"][iL],
-            "R": prof["psi"][iL] - calH * prof["q"][iL] / (rho + p),
-            "phi": prof["phi"][iL],
-            "Pi": prof["Pi"][iL] * calH ** 2 / (rho + p)}
 
 
 def main():
@@ -90,13 +81,8 @@ def main():
     t_nuc = bg.t_of_eta(eta_nuc[marked])
 
     # perturbations, with the background interpolated onto the profile times
-    tb = profA["t1"]
-    calHb = np.interp(tb, td, bg.calH)
-    rhoRb = np.interp(tb, td, rhoR)
-    rhoVb = np.interp(tb, td, rhoV)
-    rhob, pb = rhoRb + rhoVb, rhoRb / 3.0 - rhoVb
-    PA = perturbations(profA, iL, calHb, rhob, pb)
-    PB = perturbations(profB, iL, calHb, rhob, pb)
+    tb, PA = ball_perturbations(profA, iL, bg)
+    _, PB = ball_perturbations(profB, iL, bg)
 
     apply_paper_style()
     plt.rcParams["legend.fontsize"] = 11.2
@@ -140,7 +126,8 @@ def main():
 
     # (b) perturbations, B solid underneath, A dashed on top
     quantities = (("dC", C_DC, r"$\delta^{(C)}$"), ("R", C_R, r"$\mathcal{R}$"),
-                  ("phi", C_PHI, r"$\Phi$"), ("Pi", C_PI, r"$\Pi$"))
+                  ("phi", C_PHI, r"$\Phi$"), ("Pi", C_PI, r"$\Pi$"),
+                  ("q", C_Q, r"$\mathcal{H}q/\bar\rho$"))
     for key, c, _ in quantities:
         axB.plot(tb[mb], np.abs(PB[key][mb]), ls="-", color=c, lw=LW, zorder=4,
                  solid_capstyle="round")

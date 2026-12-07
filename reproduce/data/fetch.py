@@ -14,8 +14,8 @@ from pathlib import Path
 
 RECORD = "https://zenodo.org/records/XXXXXXX/files"      # filled in at publication
 ARCHIVES = {
-    "deltapt3_figure_data.tar.gz": "3af6391aa6b703bc6baa0cbd29c995593ea707ef90c3260285ff14196d7d0e2e",
-    "deltapt3_raw_production.tar.gz": "3d4c536180e5049612e312e64fbfad3ddcdce881150f9b8b40593f89f6674b38",
+    "deltapt3_figure_data.tar.gz": "907db17c7991b06bd9964c0b6746499a518fd23e663523ec76900e6bb7d96bba",
+    "deltapt3_raw_production.tar.gz": "12708304e1491f323dd309d44cc0061e9a242717d10f6f8dcab592434c1f6721",
 }
 HERE = Path(__file__).resolve().parent
 
